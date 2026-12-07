@@ -1,7 +1,10 @@
 import type { Meeting } from '@/core/types';
 import {
+  addClockMinutes,
+  clockMinutes,
   createEmptyDraft,
-  DURATION_STEPS,
+  durationBetween,
+  endsOnNextDay,
   isMeetingDraftDirty,
   toMeetingDraft,
   toMeetingInput,
@@ -63,8 +66,23 @@ describe('meeting form', () => {
     expect(errors.attendees).toBe('meeting.form.validation.attendees');
   });
 
-  it('cycles the duration through the five planned lengths', () => {
-    expect(DURATION_STEPS).toEqual([30, 60, 90, 120, 1440]);
+  it('reads a clock time as minutes since midnight', () => {
+    expect(clockMinutes('00:00')).toBe(0);
+    expect(clockMinutes('18:15')).toBe(1095);
+    expect(clockMinutes('nonsense')).toBe(0);
+  });
+
+  it('derives the length from the two clock times', () => {
+    expect(durationBetween('18:00', '19:30')).toBe(90);
+    expect(durationBetween('23:00', '00:30')).toBe(90);
+    expect(durationBetween('18:00', '18:00')).toBe(1440);
+  });
+
+  it('moves an end time across midnight and names the next day', () => {
+    expect(addClockMinutes('23:30', 90)).toBe('01:00');
+    expect(endsOnNextDay('23:30', 90)).toBe(true);
+    expect(endsOnNextDay('18:00', 90)).toBe(false);
+    expect(endsOnNextDay('18:00', 1440)).toBe(false);
   });
 
   it('prefills the language the reader is looking at', () => {

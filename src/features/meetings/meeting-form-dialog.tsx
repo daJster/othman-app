@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
+import { KeyboardAwareScrollView } from '@/ui/keyboard';
 import Animated, {
-  FadeIn,
   LinearTransition,
   ReduceMotion,
 } from 'react-native-reanimated';
 import type { DateKey, Meeting } from '@/core/types';
 import { parseDateKey } from '@/core/domain/meetings/date-key';
 import { api, backendMessageKey, useApiMutation } from '@/api';
+import { Frame } from 'panelui-native/components/frame';
 import {
   Dialog,
   DialogContent,
@@ -28,12 +29,14 @@ import { Pressable } from '@/ui/pressable';
 import { Separator } from '@/ui/separator';
 import { Text } from '@/ui/text';
 import { Textarea } from '@/ui/textarea';
-import { formatClockTime, formatDayMonth } from './calendar-format';
+import { formatDayMonth } from './calendar-format';
 import { AttendeeSheet } from './meeting-form-sheets';
-import { DateSheet, TimeSheet } from './meeting-pickers';
+import { DateSheet } from './meeting-pickers';
 import {
+  addClockMinutes,
   createEmptyDraft,
-  DURATION_STEPS,
+  durationBetween,
+  endsOnNextDay,
   isMeetingDraftDirty,
   toMeetingDraft,
   toMeetingInput,
@@ -41,6 +44,7 @@ import {
   type MeetingDraft,
   type MeetingField,
 } from './meeting-form';
+import { TimeRail } from './time-rail';
 
 /**
  * Create or edit a session, in the shared glass dialog.
@@ -55,11 +59,13 @@ import {
  * content crossfades, so moving through the steps reads as one surface
  * changing rather than three panels replacing each other.
  *
- * Dates and times come from pickers instead of format strings, the duration is
- * a looping set of real lengths (30 min → 1 h → 1 h 30 → 2 h → all day), and
- * the people it concerns are chosen from the cohort rather than typed. The
- * payload carries those invitations, which is what makes the scoped meeting
- * list show the session to the students it belongs to.
+ * The time is two rails — start and end — rather than a start plus a separate
+ * duration control. The length is derived from the pair, so the two answers
+ * cannot disagree, and a session that crosses midnight reads as the next day
+ * instead of an impossible negative length. The people it concerns are chosen
+ * from the cohort rather than typed; the payload carries those invitations,
+ * which is what makes the scoped meeting list show the session to the students
+ * it belongs to.
  *
  * The draft is local until Save succeeds. Closing is a true discard; a failed
  * write keeps every field exactly as typed.
@@ -93,7 +99,7 @@ export function MeetingFormDialog({
   );
 }
 
-/** The five planned lengths, plus a graceful label for a legacy custom value. */
+/** A friendly name for the derived length — "1 h 30", "All day". */
 function durationLabel(minutes: number, t: TFunction): string {
   switch (minutes) {
     case 30:
@@ -106,9 +112,20 @@ function durationLabel(minutes: number, t: TFunction): string {
       return t('meeting.form.duration120');
     case 1440:
       return t('meeting.form.duration1440');
-    default:
-      return t('meeting.form.durationCustom', { count: minutes });
   }
+
+  if (minutes > 60 && minutes % 60 === 0) {
+    return t('meeting.form.durationHours', { count: minutes / 60 });
+  }
+
+  if (minutes > 60) {
+    return t('meeting.form.durationHoursMinutes', {
+      hours: Math.floor(minutes / 60),
+      minutes: minutes % 60,
+    });
+  }
+
+  return t('meeting.form.durationCustom', { count: minutes });
 }
 
 function MeetingFormBody({
@@ -142,7 +159,6 @@ function MeetingFormBody({
   );
   const [saved, setSaved] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
-  const [timeOpen, setTimeOpen] = useState(false);
   const [attendeesOpen, setAttendeesOpen] = useState(false);
   const closed = useRef(false);
 
@@ -239,19 +255,38 @@ function MeetingFormBody({
     ? t('meeting.form.editTitle')
     : t('meeting.form.createTitle');
 
-  const minutes = Number(draft.durationMinutes);
   /*
-   * A stored duration that is not one of the planned steps (an older meeting,
-   * or a backend value) gets its own row so opening the form never silently
-   * rewrites it. Sorting keeps the list ascending.
+   * Step 1 is the clock, not a keyboard form. Steps with fields use the
+   * keyboard-aware view; the schedule step is a pair of horizontal rails and
+   * only needs the dialog's own vertical scroll.
    */
-  const durationOptions = (
-    DURATION_STEPS.includes(minutes as (typeof DURATION_STEPS)[number])
-      ? [...DURATION_STEPS]
-      : [minutes, ...DURATION_STEPS]
-  )
-    .filter((value) => Number.isFinite(value) && value > 0)
-    .sort((a, b) => a - b);
+  const FormScroll = phase === 1 ? ScrollView : KeyboardAwareScrollView;
+
+  const rawDuration = Number(draft.durationMinutes);
+  const rangeMinutes =
+    Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 60;
+  const endClockValue = addClockMinutes(draft.time, rangeMinutes);
+  const rollsOver = endsOnNextDay(draft.time, rangeMinutes);
+
+  /*
+   * Start keeps the length; end writes the difference.
+   *
+   * The session is stored as a start and a length, not two independent clock
+   * times. Moving the start carries the end with it, which is what someone
+   * adjusting "when does this begin" expects; moving the end says how long it
+   * runs. An end at or before the start rolls into the next day, and the same
+   * time on both ends is a full day.
+   */
+  const pickStart = (value: string) => {
+    setField('time', value);
+    markTouched('time');
+  };
+
+  const pickEnd = (value: string) => {
+    setField('durationMinutes', String(durationBetween(draft.time, value)));
+    markTouched('durationMinutes');
+    markTouched('time');
+  };
   const attendeeNames = draft.attendees
     .map((attendee) => attendee.name)
     .slice(0, 3)
@@ -309,13 +344,11 @@ function MeetingFormBody({
     }
 
     setDateOpen(false);
-    setTimeOpen(false);
     setPhase((current) => Math.min(2, current + 1));
   };
 
   const back = () => {
     setDateOpen(false);
-    setTimeOpen(false);
     setPhase((current) => Math.max(0, current - 1));
   };
 
@@ -336,20 +369,17 @@ function MeetingFormBody({
       <Steps steps={stepItems} testID="meeting-form-steps" />
       <Separator />
 
-      <ScrollView
+      <FormScroll
         style={{
           maxHeight: Math.min(Math.max(200, height * 0.52), 460),
           flexShrink: 1,
         }}
         keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
         showsVerticalScrollIndicator={false}
         contentContainerClassName="gap-4 pb-1"
       >
-        <Animated.View
-          key={phase}
-          entering={FadeIn.duration(170).reduceMotion(ReduceMotion.System)}
-          className="gap-4"
-        >
+        <View key={phase} className="gap-4">
           {phase === 0 ? (
             <>
               <Field
@@ -392,116 +422,85 @@ function MeetingFormBody({
 
           {phase === 1 ? (
             <>
-              <View className="flex-row gap-3">
-                <View className="flex-1">
-                  <Field
-                    label={t('meeting.form.date')}
-                    error={errorFor('date') ? t(errorFor('date')!) : null}
-                  >
-                    <Pressable
-                      testID="meeting-date-trigger"
-                      accessibilityRole="button"
-                      accessibilityLabel={t('meeting.form.pickDate')}
-                      onPress={() => setDateOpen(true)}
-                      className={cn(
-                        'min-h-14 flex-row items-center gap-2 rounded-lg border bg-background px-3 active:opacity-80',
-                        errorFor('date')
-                          ? 'border-destructive'
-                          : 'border-input',
-                      )}
-                    >
-                      <Icon name="calendar" size={18} tone="muted" />
-                      <Text
-                        variant="body"
-                        className="min-w-0 flex-1"
-                        numberOfLines={1}
-                      >
-                        {formatDayMonth(
-                          parseDateKey(draft.date as DateKey),
-                          language,
-                        )}
-                      </Text>
-                      <Icon name="chevron-down" size={16} tone="muted" />
-                    </Pressable>
-                  </Field>
-                </View>
-
-                <View className="flex-1">
-                  <Field
-                    label={t('meeting.form.time')}
-                    error={errorFor('time') ? t(errorFor('time')!) : null}
-                  >
-                    <Pressable
-                      testID="meeting-time-trigger"
-                      accessibilityRole="button"
-                      accessibilityLabel={t('meeting.form.pickTime')}
-                      onPress={() => setTimeOpen(true)}
-                      className={cn(
-                        'min-h-14 flex-row items-center gap-2 rounded-lg border bg-background px-3 active:opacity-80',
-                        errorFor('time')
-                          ? 'border-destructive'
-                          : 'border-input',
-                      )}
-                    >
-                      <Icon name="clock" size={18} tone="muted" />
-                      <Text
-                        variant="body"
-                        className="min-w-0 flex-1"
-                        numberOfLines={1}
-                      >
-                        {formatClockTime(draft.time, language)}
-                      </Text>
-                      <Icon name="chevron-down" size={16} tone="muted" />
-                    </Pressable>
-                  </Field>
-                </View>
-              </View>
-
               <Field
-                label={t('meeting.form.duration')}
-                error={
-                  errorFor('durationMinutes')
-                    ? t(errorFor('durationMinutes')!)
-                    : null
-                }
+                label={t('meeting.form.date')}
+                error={errorFor('date') ? t(errorFor('date')!) : null}
               >
-                <View className="gap-1">
-                  {durationOptions.map((option) => {
-                    const selected = Number(draft.durationMinutes) === option;
-
-                    return (
-                      <Pressable
-                        key={option}
-                        testID={`meeting-duration:${option}`}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected }}
-                        onPress={() => {
-                          setField('durationMinutes', String(option));
-                          markTouched('durationMinutes');
-                        }}
-                        className={cn(
-                          'min-h-12 flex-row items-center justify-between gap-3 rounded-lg border px-3',
-                          selected
-                            ? 'border-brass/60 bg-secondary'
-                            : 'border-input',
-                        )}
-                      >
-                        <Text variant="body">{durationLabel(option, t)}</Text>
-                        <View
-                          className={cn(
-                            'h-5 w-5 items-center justify-center rounded-full border',
-                            selected ? 'border-brass' : 'border-input',
-                          )}
-                        >
-                          {selected ? (
-                            <View className="h-2.5 w-2.5 rounded-full bg-brass" />
-                          ) : null}
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                <Pressable
+                  testID="meeting-date-trigger"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('meeting.form.pickDate')}
+                  onPress={() => setDateOpen(true)}
+                  className={cn(
+                    'min-h-14 flex-row items-center gap-2 rounded-lg border bg-background px-3 active:opacity-80',
+                    errorFor('date') ? 'border-destructive' : 'border-input',
+                  )}
+                >
+                  <Icon name="calendar" size={18} tone="muted" />
+                  <Text
+                    variant="body"
+                    className="min-w-0 flex-1"
+                    numberOfLines={1}
+                  >
+                    {formatDayMonth(
+                      parseDateKey(draft.date as DateKey),
+                      language,
+                    )}
+                  </Text>
+                  <Icon name="chevron-down" size={16} tone="muted" />
+                </Pressable>
               </Field>
+
+              {/*
+                Start and end are one truth: the length is the difference
+                between them, shown as a summary rather than edited. Both rails
+                are visible at once, so choosing a session is two slides, not a
+                toggle plus a third control.
+              */}
+              <View className="gap-3">
+                <Frame testID="meeting-time-frame">
+                  <Frame.Header>
+                    <Frame.Title>{t('meeting.form.time')}</Frame.Title>
+                    <Frame.Action>
+                      {`${durationLabel(rangeMinutes, t)}${
+                        rollsOver ? ` · ${t('meeting.form.nextDay')}` : ''
+                      }`}
+                    </Frame.Action>
+                  </Frame.Header>
+                  <Frame.Panel>
+                    <View className="gap-5 px-4 py-4">
+                      <TimeRail
+                        testID="meeting-start-rail"
+                        label={t('meeting.form.starts')}
+                        value={draft.time}
+                        onChange={pickStart}
+                        disabled={pending}
+                      />
+                      <TimeRail
+                        testID="meeting-end-rail"
+                        label={t('meeting.form.ends')}
+                        value={endClockValue}
+                        onChange={pickEnd}
+                        disabled={pending}
+                      />
+                    </View>
+                  </Frame.Panel>
+                </Frame>
+
+                <Text variant="caption" tone="muted">
+                  {t('meeting.form.timeRangeHint')}
+                </Text>
+
+                {errorFor('time') || errorFor('durationMinutes') ? (
+                  <Text
+                    variant="caption"
+                    tone="destructive"
+                    accessibilityRole="alert"
+                  >
+                    {t(errorFor('time') ?? errorFor('durationMinutes')!)}
+                  </Text>
+                ) : null}
+              </View>
             </>
           ) : null}
 
@@ -564,8 +563,8 @@ function MeetingFormBody({
               </Field>
             </>
           ) : null}
-        </Animated.View>
-      </ScrollView>
+        </View>
+      </FormScroll>
 
       {failure ? (
         <Text
@@ -623,18 +622,6 @@ function MeetingFormBody({
             markTouched('date');
           }}
           onClose={() => setDateOpen(false)}
-        />
-      ) : null}
-
-      {timeOpen ? (
-        <TimeSheet
-          open
-          value={draft.time}
-          onChange={(time) => {
-            setField('time', time);
-            markTouched('time');
-          }}
-          onClose={() => setTimeOpen(false)}
         />
       ) : null}
 

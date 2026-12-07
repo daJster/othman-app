@@ -1,26 +1,17 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ComponentRef,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, type ComponentRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Platform,
   ScrollView,
-  StyleSheet,
   View,
   useWindowDimensions,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { formatDateKey, parseDateKey } from '@/core/domain/meetings/date-key';
 import type { DateKey } from '@/core/types';
 import { useDirection } from '@/i18n';
-import { useThemeMode } from '@/providers/theme-provider';
 import { Button } from '@/ui/button';
 import { cn } from '@/ui/cn';
 import { NativeSheetContent } from '@/ui/native-sheet-content';
@@ -28,34 +19,28 @@ import { SheetHeader } from '@/ui/sheet-header';
 import { Text } from '@/ui/text';
 import { ThemedBottomSheet } from '@/ui/themed-bottom-sheet';
 import {
-  formatClockTime,
   formatDayNumber,
   formatMonthYear,
   formatWeekdayShort,
 } from './calendar-format';
 
 /**
- * Date and time selection, as something you scrub rather than a table you read.
+ * Date selection, as something you scrub rather than a table you read.
  *
- * The first version put a 42-cell month grid and a 24-number hour grid behind
- * separate sheets. Both were precise and both felt like data entry: nothing
- * moved, nothing told you "tomorrow evening" in the way a person thinks it, and
- * each sheet was a second surface stacked on the form dialog.
+ * The first version put a 42-cell month grid behind a sheet. It was precise and
+ * it felt like data entry: nothing moved, nothing told you "tomorrow" in the
+ * way a person thinks it, and the sheet was a second surface stacked on the
+ * form dialog.
  *
- * These two rails share one gesture: the value sits under a fixed marker and you
- * slide the day or the hour beneath it. The form is a dialog, and a date or an
- * hour is a focused sub-decision that wants the thumb zone, so each picker
- * opens its own bottom sheet; the snap, the centre marker and the selection
- * tick do the confirming, so the controls read without a label. The date rail
- * carries the week rhythm; the time ruler is drawn over the day's light,
- * because an hour of the day is not an abstract number.
+ * The rail shares one gesture: the day sits under a fixed marker and you slide
+ * the row beneath it. The form is a dialog, and a date is a focused
+ * sub-decision that wants the thumb zone, so the picker opens its own bottom
+ * sheet; the snap, the centre marker and the selection tick do the confirming,
+ * so the control reads without a label. The rail carries the week rhythm.
  */
 const DAY_WIDTH = 56;
 const DAY_GAP = 8;
 const DAY_STRIDE = DAY_WIDTH + DAY_GAP;
-
-const SLOT_WIDTH = 22;
-const SLOTS = 96; // every quarter hour of the day
 
 function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
@@ -86,10 +71,6 @@ function tick(): void {
   if (Platform.OS !== 'web') {
     void Haptics.selectionAsync();
   }
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
 }
 
 export type DateRailProps = {
@@ -276,171 +257,13 @@ export function DateRail({ value, width, onChange, onDone }: DateRailProps) {
   );
 }
 
-export type TimeRulerProps = {
-  value: string;
-  width: number;
-  onChange: (time: string) => void;
-  onDone: () => void;
-};
-
-export function TimeRuler({ value, width, onChange, onDone }: TimeRulerProps) {
-  const { t } = useTranslation();
-  const { language } = useDirection();
-  const { isDark } = useThemeMode();
-  const rail = useRef<ComponentRef<typeof ScrollView>>(null);
-  const positioned = useRef(false);
-  const lastIndex = useRef(-1);
-  const [initial] = useState(() => {
-    const [hours, minutes] = value.split(':').map(Number);
-
-    return Math.min(
-      SLOTS - 1,
-      Math.max(
-        0,
-        Math.round(
-          ((Number.isFinite(hours) ? hours : 0) * 60 +
-            (Number.isFinite(minutes) ? minutes : 0)) /
-            15,
-        ),
-      ),
-    );
-  });
-  const [index, setIndex] = useState(initial);
-  const padding = Math.max(0, (width - SLOT_WIDTH) / 2);
-  const hour = Math.floor(index / 4);
-  const minute = (index % 4) * 15;
-  const time = `${pad(hour)}:${pad(minute)}`;
-
-  const position = () => {
-    if (positioned.current) return;
-    positioned.current = true;
-    rail.current?.scrollTo({ x: initial * SLOT_WIDTH, animated: false });
-  };
-
-  useEffect(() => {
-    const id = setTimeout(position, 0);
-
-    return () => clearTimeout(id);
-    // The starting value positions the ruler once; scrolling owns it after.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const readIndex = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.min(
-      SLOTS - 1,
-      Math.max(0, Math.round(event.nativeEvent.contentOffset.x / SLOT_WIDTH)),
-    );
-
-    if (next === lastIndex.current) return;
-
-    lastIndex.current = next;
-    setIndex(next);
-    tick();
-
-    const nextHour = Math.floor(next / 4);
-    const nextMinute = (next % 4) * 15;
-    onChange(`${pad(nextHour)}:${pad(nextMinute)}`);
-  };
-
-  return (
-    <View className="gap-2" testID="meeting-time-ruler">
-      <View className="flex-row items-baseline justify-between gap-2">
-        <Text variant="title">{formatClockTime(time, language)}</Text>
-        <Text variant="caption" tone="muted">
-          {t('meeting.form.timeSwipeHint')}
-        </Text>
-      </View>
-
-      <View
-        className="relative overflow-hidden rounded-lg border border-glass-edge"
-        style={{ height: 64 }}
-      >
-        {/*
-         * Night → dawn → afternoon → dusk → night. Low contrast, so it reads as
-         * the day behind the scale rather than as a coloured control.
-         */}
-        <LinearGradient
-          pointerEvents="none"
-          colors={
-            isDark
-              ? ['#0b1018', '#18251f', '#2a2718', '#2a1b15', '#0b1018']
-              : ['#f4efe5', '#f8f2e2', '#f5e8d3', '#f1e2d2', '#f4efe5']
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <ScrollView
-          ref={rail}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          snapToInterval={SLOT_WIDTH}
-          decelerationRate="fast"
-          scrollEventThrottle={16}
-          onLayout={position}
-          onScroll={readIndex}
-          contentContainerStyle={{ paddingHorizontal: padding }}
-        >
-          {Array.from({ length: SLOTS }, (_, slot) => {
-            const slotMinute = (slot % 4) * 15;
-            const isHour = slotMinute === 0;
-            const isSelected = slot === index;
-
-            return (
-              <View
-                key={slot}
-                style={{ width: SLOT_WIDTH }}
-                className="items-center justify-center"
-              >
-                <View
-                  className={cn(
-                    'w-px',
-                    isSelected
-                      ? 'h-6 bg-brass'
-                      : isHour
-                        ? 'h-4 bg-foreground/70'
-                        : 'h-2 bg-muted-foreground/40',
-                  )}
-                />
-                {isHour ? (
-                  <Text
-                    variant="caption"
-                    tone={isSelected ? 'default' : 'muted'}
-                    className={cn(
-                      'mt-1 text-2xs',
-                      isSelected && 'text-brass-ink',
-                    )}
-                  >
-                    {pad(Math.floor(slot / 4))}
-                  </Text>
-                ) : (
-                  <View className="h-4" />
-                )}
-              </View>
-            );
-          })}
-        </ScrollView>
-
-        <View
-          pointerEvents="none"
-          className="absolute top-0 bottom-0 w-px bg-brass/80"
-          style={{ left: width / 2 }}
-        />
-      </View>
-
-      <Button label={t('action.done')} onPress={onDone} />
-    </View>
-  );
-}
-
 /**
  * The bottom drawer that owns a picker.
  *
- * The form is a dialog; a date or an hour is a focused sub-decision that wants
- * the thumb zone and the platform's own dismissal, so each opens a sheet rather
- * than growing the dialog. The sheet passes its measured content width down, so
- * the rail can centre a value instead of guessing a padding.
+ * The form is a dialog; a date is a focused sub-decision that wants the thumb
+ * zone and the platform's own dismissal, so it opens a sheet rather than
+ * growing the dialog. The sheet passes its measured content width down, so the
+ * rail can centre a value instead of guessing a padding.
  */
 type PickerSheetProps = {
   title: string;
@@ -500,36 +323,6 @@ export function DateSheet({ open, value, onClose, onChange }: DateSheetProps) {
     >
       {(width) => (
         <DateRail
-          value={value}
-          width={width}
-          onChange={onChange}
-          onDone={onClose}
-        />
-      )}
-    </PickerSheet>
-  );
-}
-
-export type TimeSheetProps = {
-  open: boolean;
-  value: string;
-  onClose: () => void;
-  onChange: (time: string) => void;
-};
-
-export function TimeSheet({ open, value, onClose, onChange }: TimeSheetProps) {
-  const { t } = useTranslation();
-
-  if (!open) return null;
-
-  return (
-    <PickerSheet
-      title={t('meeting.form.pickTime')}
-      testID="meeting-time-sheet"
-      onClose={onClose}
-    >
-      {(width) => (
-        <TimeRuler
           value={value}
           width={width}
           onChange={onChange}

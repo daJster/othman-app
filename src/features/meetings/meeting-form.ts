@@ -81,16 +81,45 @@ export function createEmptyDraft(today: Date = new Date()): MeetingDraft {
   };
 }
 
+/** `"HH:mm"` → minutes since midnight, with a sane fallback for a bad draft. */
+export function clockMinutes(value: string): number {
+  const [hours, minutes] = value.split(':').map(Number);
+  const hour = Number.isFinite(hours) ? hours : 0;
+  const minute = Number.isFinite(minutes) ? minutes : 0;
+
+  return (((hour * 60 + minute) % 1440) + 1440) % 1440;
+}
+
+/** The clock time `minutes` after `value`, wrapping into the next day. */
+export function addClockMinutes(value: string, minutes: number): string {
+  const total = (clockMinutes(value) + Math.max(0, minutes)) % 1440;
+
+  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
+}
+
 /**
- * The durations the form offers as a choice.
+ * How long a session runs between two clock times.
  *
- * A session is half an hour to a full day; arbitrary minute counts invite
- * typos and produce sessions nobody planned for. `1440` is the backend's
- * maximum, so "whole day" is a real value rather than a label for an invalid
- * one. A stored duration outside the list keeps its own row so an old meeting
- * never silently changes length.
+ * An end at or before the start belongs to the following day, which is how a
+ * session that crosses midnight stays a positive length. The same time on both
+ * ends is a full day rather than a zero-length meeting.
  */
-export const DURATION_STEPS = [30, 60, 90, 120, 1440] as const;
+export function durationBetween(start: string, end: string): number {
+  const delta = (clockMinutes(end) - clockMinutes(start) + 1440) % 1440;
+
+  return delta === 0 ? 1440 : delta;
+}
+
+/** Whether the end clock time falls on the day after the start. */
+export function endsOnNextDay(start: string, durationMinutes: number): boolean {
+  if (durationMinutes >= 1440) return false;
+
+  return clockMinutes(start) + durationMinutes >= 1440;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
 
 export function toMeetingDraft(
   meeting: Meeting,
