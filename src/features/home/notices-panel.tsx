@@ -200,7 +200,7 @@ export function NoticesPanel({
           ? { maxHeight: MENU_MAX_HEIGHT }
           : { height: availableHeight }
       }
-      contentContainerClassName="py-1 pr-1.5"
+      contentContainerClassName="py-1"
     >
       {items.map((item, index) => (
         <NoticeRow
@@ -224,7 +224,7 @@ export function NoticesPanel({
 }
 
 /** Longest title the row shows, in characters, ellipsis included. */
-const TITLE_LIMIT = 30;
+const TITLE_LIMIT = 48;
 
 /**
  * One notice: mark, title, age on the first line; description under it.
@@ -281,7 +281,7 @@ function NoticeRow({
         onHoverOut={leave}
         onPressIn={enter}
         onPressOut={leave}
-        className="relative gap-1 px-3 py-2.5"
+        className="relative gap-1 px-4 py-3"
       >
         {/* The wash sits behind the text, so it can fade without touching ink. */}
         <Animated.View

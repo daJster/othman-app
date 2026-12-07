@@ -40,7 +40,9 @@ export function NoticesSheet({ open, onClose }: NoticesSheetProps) {
   const trayHeight = Math.max(0, sheetHeight - SHEET_HEADER_SPACE);
   const sheetStyle = native
     ? {
-        width: Math.max(0, window.width - 32),
+        // Edge to edge: the sheet is already the width of the phone, and the
+        // native host's own side inset is removed below.
+        width: Math.max(0, window.width),
         height: sheetHeight,
       }
     : undefined;
@@ -50,6 +52,13 @@ export function NoticesSheet({ open, onClose }: NoticesSheetProps) {
       isPresented={open}
       onDismiss={onClose}
       showDragIndicator={Platform.OS !== 'web'}
+      /*
+       * The native host normally holds its RN subtree 16dp off each edge. A
+       * tray is a list of full-width rows, so that gutter is what made the
+       * content look narrower than the phone. Keep the top inset for the drag
+       * handle and drop the sides.
+       */
+      contentPadding={{ top: 16, bottom: 0, left: 0, right: 0 }}
       // Native fills the screen; web sizes its dialog to the tray's content.
       snapPoints={Platform.OS === 'web' ? undefined : ['full']}
       testID="notices-sheet"
@@ -58,18 +67,20 @@ export function NoticesSheet({ open, onClose }: NoticesSheetProps) {
         {/*
          * A native sheet host has no width to give its RN subtree: without an
          * explicit measure the text lays out at its intrinsic width and runs
-         * off the right edge of the sheet. The window minus a gutter is the
-         * native sheet's width; the web dialog constrains itself separately.
+         * off the right edge of the sheet. The full window width is the native
+         * sheet's width; the side padding now belongs to the rows themselves.
          */}
         <View
           style={sheetStyle}
           className={cn(
-            'gap-5 p-4 pb-6',
+            'gap-5 pb-6',
             native && 'flex-1',
-            Platform.OS === 'web' && 'mx-auto w-full max-w-xl py-6',
+            Platform.OS === 'web' && 'mx-auto w-full max-w-xl',
           )}
         >
-          <SheetHeader title={t('home.notices.title')} />
+          <View className="px-4">
+            <SheetHeader title={t('home.notices.title')} />
+          </View>
 
           <NoticesPanel
             availableHeight={native ? trayHeight : undefined}

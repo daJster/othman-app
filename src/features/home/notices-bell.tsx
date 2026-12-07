@@ -141,7 +141,7 @@ export function NoticesBell({
           // `p-panel` wins the class merge, and the extra 24 px would hold the
           // scroller (and its sticky heading) away from the panel's top edge.
           style={{ padding: 0 }}
-          className="w-[22rem] max-w-[calc(100vw-2rem)]"
+          className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-[22rem] sm:max-w-[calc(100vw-2rem)]"
           testID="notices-popover"
         >
           <NoticesPanel />
