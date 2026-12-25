@@ -25,6 +25,131 @@ export type NoteAyah = {
   absoluteNumber: number;
 };
 
+export type NoteScope = 'personal' | 'shared';
+
+export const NOTE_REACTIONS = ['heart', 'benefit', 'ameen'] as const;
+
+export type NoteReaction = (typeof NOTE_REACTIONS)[number];
+
+export type NoteReactionTally = {
+  count: number;
+  mine: boolean;
+};
+
+export type NoteReactions = Readonly<Record<NoteReaction, NoteReactionTally>>;
+
+function emptyReactionRecord(): Record<NoteReaction, NoteReactionTally> {
+  return {
+    heart: { count: 0, mine: false },
+    benefit: { count: 0, mine: false },
+    ameen: { count: 0, mine: false },
+  };
+}
+
+export const EMPTY_NOTE_REACTIONS: NoteReactions = Object.freeze({
+  heart: Object.freeze({ count: 0, mine: false }),
+  benefit: Object.freeze({ count: 0, mine: false }),
+  ameen: Object.freeze({ count: 0, mine: false }),
+});
+
+export function isNoteReaction(value: unknown): value is NoteReaction {
+  return (
+    typeof value === 'string' &&
+    NOTE_REACTIONS.some((candidate) => candidate === value)
+  );
+}
+
+/**
+ * Reads stored tallies without trusting their shape.
+ *
+ * Missing reactions default to zero tallies so notes written before reactions
+ * stay readable. Unknown reaction keys are ignored, and an invalid tally only
+ * clears that one key instead of dropping the whole note.
+ */
+function readNoteReactions(
+  value: unknown,
+): Record<NoteReaction, NoteReactionTally> {
+  const result = emptyReactionRecord();
+
+  if (typeof value !== 'object' || value === null) return result;
+
+  const stored = value as Record<string, unknown>;
+
+  for (const reaction of NOTE_REACTIONS) {
+    const raw = stored[reaction];
+    if (typeof raw !== 'object' || raw === null) continue;
+
+    const tally = raw as { count?: unknown; mine?: unknown };
+
+    if (
+      typeof tally.count === 'number' &&
+      Number.isInteger(tally.count) &&
+      tally.count >= 0
+    ) {
+      result[reaction].count = tally.count;
+    }
+
+    if (typeof tally.mine === 'boolean') {
+      result[reaction].mine = tally.mine;
+    }
+  }
+
+  return result;
+}
+
+export function parseNoteReactions(value: unknown): NoteReactions {
+  return readNoteReactions(value);
+}
+
+/**
+ * Applies one reader's explicit reaction choice to a tally summary.
+ *
+ * A non-null reaction replaces any existing choice, a null clears it, and
+ * repeating the active reaction is idempotent. The UI turns "tap the active
+ * reaction" into `null` so a retried write can never toggle by accident.
+ */
+export function withNoteReaction(
+  reactions: NoteReactions,
+  reaction: NoteReaction | null,
+): NoteReactions {
+  const next = readNoteReactions(reactions);
+  const active = NOTE_REACTIONS.find((key) => next[key].mine) ?? null;
+
+  if (reaction === null) {
+    if (active !== null) {
+      next[active] = {
+        count: Math.max(0, next[active].count - 1),
+        mine: false,
+      };
+    }
+
+    return next;
+  }
+
+  if (active === reaction) {
+    next[reaction] = {
+      count: Math.max(1, next[reaction].count),
+      mine: true,
+    };
+
+    return next;
+  }
+
+  if (active !== null) {
+    next[active] = {
+      count: Math.max(0, next[active].count - 1),
+      mine: false,
+    };
+  }
+
+  next[reaction] = {
+    count: next[reaction].count + 1,
+    mine: true,
+  };
+
+  return next;
+}
+
 export type QuranNote = {
   /** Stable, generated once; retries reuse it so a failed save cannot duplicate. */
   id: string;
@@ -32,6 +157,17 @@ export type QuranNote = {
   text: string;
   /** Unix milliseconds. */
   createdAt: number;
+  /** Private to the author, or readable by their group. */
+  scope: NoteScope;
+  /** Set only for shared notes. */
+  groupId: string | null;
+  /** Author identity; null for notes written before the group model. */
+  authorId: string | null;
+  authorName: string | null;
+  /** A group leader hid this shared note from members. */
+  hidden: boolean;
+  /** Aggregated reader reactions; `mine` is relative to the viewer. */
+  reactions: NoteReactions;
 };
 
 export type NotesByNamespace = Readonly<Record<string, readonly QuranNote[]>>;
@@ -87,6 +223,12 @@ function parseNote(value: unknown): QuranNote | null {
     },
     text: note.text,
     createdAt: note.createdAt,
+    scope: note.scope === 'shared' ? 'shared' : 'personal',
+    groupId: typeof note.groupId === 'string' ? note.groupId : null,
+    authorId: typeof note.authorId === 'string' ? note.authorId : null,
+    authorName: typeof note.authorName === 'string' ? note.authorName : null,
+    hidden: note.hidden === true,
+    reactions: parseNoteReactions(note.reactions),
   };
 }
 
@@ -181,7 +323,18 @@ export function createNote(
   {
     now = Date.now,
     random = Math.random,
-  }: { now?: () => number; random?: () => number } = {},
+    scope = 'personal',
+    groupId = null,
+    authorId = null,
+    authorName = null,
+  }: {
+    now?: () => number;
+    random?: () => number;
+    scope?: NoteScope;
+    groupId?: string | null;
+    authorId?: string | null;
+    authorName?: string | null;
+  } = {},
 ): QuranNote {
   const timestamp = now();
   const suffix = Math.floor(random() * 1e9).toString(36);
@@ -191,5 +344,11 @@ export function createNote(
     ayah,
     text: text.trim(),
     createdAt: timestamp,
+    scope,
+    groupId: scope === 'shared' ? groupId : null,
+    authorId,
+    authorName,
+    hidden: false,
+    reactions: EMPTY_NOTE_REACTIONS,
   };
 }

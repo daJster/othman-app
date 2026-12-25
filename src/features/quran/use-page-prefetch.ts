@@ -18,10 +18,17 @@ import type { QuranEdition } from '@/core/types';
  */
 
 /** How long a page must stay current before its neighbours are fetched. */
-export const PREFETCH_DELAY = 250;
+export const PREFETCH_DELAY = 120;
 
-/** Pages on each side. Two because a fast reader turns twice before settling. */
-export const PREFETCH_RADIUS = 2;
+/**
+ * Pages on each side.
+ *
+ * The pager mounts two, so this is what keeps a turn ahead of the finger: a
+ * reader who swipes three times quickly still finds the fourth page in the
+ * memory cache. Scans are large, so the radius is a deliberate budget — four
+ * pages covers a burst of turns without hoarding an edition.
+ */
+export const PREFETCH_RADIUS = 4;
 
 export function usePagePrefetch(
   edition: QuranEdition | null,

@@ -43,6 +43,7 @@ export const ROUTES: readonly Route[] = [
   // Static account routes before `/v1/accounts/:uid`.
   { method: 'GET', path: '/v1/accounts/me', name: 'accounts.me' },
   { method: 'PATCH', path: '/v1/accounts/me', name: 'accounts.meUpdate' },
+  { method: 'GET', path: '/v1/groups/mine', name: 'groups.mine' },
   { method: 'GET', path: '/v1/accounts', name: 'accounts.list' },
   { method: 'POST', path: '/v1/accounts', name: 'accounts.create' },
   { method: 'GET', path: '/v1/accounts/:uid', name: 'accounts.get' },
@@ -99,6 +100,11 @@ export const ROUTES: readonly Route[] = [
     method: 'PATCH',
     path: '/v1/quran/notes/:id',
     name: 'quran.notes.update',
+  },
+  {
+    method: 'PUT',
+    path: '/v1/quran/notes/:id/reaction',
+    name: 'quran.notes.react',
   },
   {
     method: 'DELETE',

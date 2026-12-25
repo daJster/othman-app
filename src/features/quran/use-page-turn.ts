@@ -29,6 +29,8 @@ function tap(): void {
 export type PageTurnActions = {
   turnForward: () => void;
   turnBackward: () => void;
+  /** Commit a specific page; used by the pager once its strip has settled. */
+  turnTo: (page: number) => void;
 };
 
 export function usePageTurn(store: ReaderStore = readerStore): PageTurnActions {
@@ -46,5 +48,15 @@ export function usePageTurn(store: ReaderStore = readerStore): PageTurnActions {
     if (store.getState().page !== before) tap();
   }, [store]);
 
-  return { turnForward, turnBackward };
+  const turnTo = useCallback(
+    (page: number) => {
+      const before = store.getState().page;
+      store.getState().goToPage(page);
+
+      if (store.getState().page !== before) tap();
+    },
+    [store],
+  );
+
+  return { turnForward, turnBackward, turnTo };
 }

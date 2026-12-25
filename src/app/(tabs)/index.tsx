@@ -14,7 +14,11 @@ import { HeroScroll } from '@/features/home/hero-scroll';
 import { useCircle } from '@/features/home/use-circle';
 import { ActivityBand } from '@/features/quran/components/activity-band';
 import { ResumeBand } from '@/features/quran/components/resume-band';
-import { useReaderPage } from '@/features/quran/store/use-reader';
+import {
+  useReaderActions,
+  useReaderPage,
+  useReaderRestored,
+} from '@/features/quran/store/use-reader';
 import { Page } from '@/ui/page';
 
 /**
@@ -42,6 +46,8 @@ export default function HomeScreen() {
   const circle = useCircle();
   const page = useReaderPage();
   const router = useRouter();
+  const readerRestored = useReaderRestored();
+  const { goToAyah, goToPage } = useReaderActions();
 
   const hero = {
     title: t('app.name'),
@@ -86,24 +92,30 @@ export default function HomeScreen() {
    * Opens the reader at the position a session recorded.
    *
    * Owned by the screen, not the band: the band knows what a session is, the
-   * route is the page's business. `surah` without an `ayah` is a surah-start
-   * link, which `resolveQuranLink` would use to override the page, so the pair
-   * travels together or not at all.
+   * route is the page's business.
+   *
+   * It goes to the Quran *tab*, not the full-screen reader route. The tab is
+   * the reader's only chrome-stable presentation: it keeps the tab bar, while
+   * the modal route is a full-screen takeover with a close button. Two ways
+   * into the same page that look like two different apps is exactly the
+   * confusion this avoids. The position is handed to the store first, so the
+   * tab opens on it once its restoration has finished; before that the store
+   * still restores the last page, which is the one the session card shows.
    */
   const openEntry = (entry: {
     page: number;
     surah: number;
     ayahKey: string | null;
   }) => {
-    router.push({
-      pathname: '/reader/[page]',
-      params: {
-        page: String(entry.page),
-        ...(entry.ayahKey
-          ? { surah: String(entry.surah), ayah: entry.ayahKey }
-          : {}),
-      },
-    });
+    if (readerRestored) {
+      if (entry.ayahKey !== null) {
+        goToAyah(entry.surah, Number(entry.ayahKey));
+      } else {
+        goToPage(entry.page);
+      }
+    }
+
+    router.navigate('/quran');
   };
 
   return (

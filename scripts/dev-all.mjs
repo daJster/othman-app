@@ -14,6 +14,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 
 const isWindows = process.platform === 'win32';
@@ -127,7 +128,13 @@ const expoArgs = [
 spawnChild(
   process.execPath,
   expoArgs,
-  { EXPO_PUBLIC_MOCK_BACKEND: '1' },
+  {
+    EXPO_PUBLIC_MOCK_BACKEND: '1',
+    // One SPA bundle instead of Expo's SSR router-server in development. The
+    // static export (`build:web`) still emits per-route HTML; this is only the
+    // dev server, and it halves the module graph on Windows.
+    EXPO_WEB_OUTPUT: 'single',
+  },
   (code) => {
     if (!shuttingDown) shutdown(code ?? 0);
   },
@@ -137,4 +144,16 @@ console.log('');
 console.log('  npm run dev');
 console.log('  web    http://localhost:8081');
 console.log('  api    http://localhost:9000');
+
+const lan = Object.values(networkInterfaces())
+  .flat()
+  .find((row) => row?.family === 'IPv4' && !row.internal)?.address;
+
+if (lan) {
+  // The app derives this from Metro, so a phone on the same Wi-Fi needs no
+  // configuration; printing it makes "can the device reach the API?" testable
+  // from the device's own browser.
+  console.log(`  phone  http://${lan}:8081   (api http://${lan}:9000)`);
+}
+
 console.log('');

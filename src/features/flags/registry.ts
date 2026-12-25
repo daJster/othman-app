@@ -86,7 +86,12 @@ const NODES = {
     level: 'capability',
     icon: 'bookmark',
   },
-  'quran.notes': { key: 'quran.notes', level: 'capability', icon: 'pencil' },
+  'quran.notes': {
+    key: 'quran.notes',
+    level: 'capability',
+    path: '/quran/notes',
+    icon: 'pencil',
+  },
   meetings: {
     key: 'meetings',
     level: 'area',

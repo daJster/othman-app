@@ -1,8 +1,9 @@
 import type { AccountProfile } from '@/core/domain/account/merge-profile';
-import type { QuranNote } from '@/core/domain/notes/notes';
+import type { NoteReaction, QuranNote } from '@/core/domain/notes/notes';
 import type { SurahProgress } from '@/core/domain/progress/surah-progress';
 import type {
   AyahContent,
+  Group,
   Meeting,
   QuranEdition,
   SurahMetadata,
@@ -75,6 +76,8 @@ export type BackendBookmark = {
 };
 
 export type BackendNote = QuranNote;
+export type NoteReactionRequest = { reaction: NoteReaction | null };
+export type BackendGroup = Group;
 
 export type BackendEvent = {
   id: number;
@@ -173,6 +176,7 @@ export type BookmarkResponse = { bookmark: BackendBookmark };
 export type BookmarksResponse = { bookmarks: BackendBookmark[] };
 export type NoteResponse = { note: BackendNote };
 export type NotesResponse = { notes: BackendNote[] };
+export type GroupsResponse = { groups: BackendGroup[] };
 export type EventsResponse = { events: BackendEvent[]; cursor: number };
 
 /** Used by tests and by the profile repository's `update` bridge. */

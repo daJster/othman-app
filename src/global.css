@@ -2,6 +2,22 @@
 @import 'uniwind';
 
 /*
+ * PanelUI's tokens.
+ *
+ * Imported *before* this file's own `@theme` and theme layer, so every shared
+ * role (background, foreground, card, border, primary…) keeps Othman's value
+ * and only the tokens this app did not define (popover, chart, sidebar) come
+ * from the library. Those are neutral greys, which is the palette of the
+ * current pass anyway.
+ *
+ * `@source` is relative to this file and is what compiles the classes inside
+ * the library's own components; without it they arrive unstyled.
+ */
+@import 'panelui-native/theme.css';
+
+@source '../node_modules/panelui-native/src';
+
+/*
  * Design tokens, ported from the legacy web app (`othman-web/src/index.css`).
  *
  * Contract: every theme block below defines the *same* set of variables.
@@ -10,8 +26,11 @@
  * a silent fallback.
  *
  * Deliberately not ported: `--sidebar-*` and `--chart-*` (no sidebar, no
- * charts), `--popover-*` (sheets and menus are native, not floating panels),
- * `tw-animate-css` and its `slideIn/Out` keyframes. Reanimated owns motion —
+ * charts) and `--popover-*` (sheets and menus are native, not floating
+ * panels) — `panelui-native/theme.css` below supplies the few it needs for the
+ * meeting clock, under this file's own values for every shared role.
+ * `tw-animate-css` and its `slideIn/Out` keyframes are also absent: Reanimated
+ * owns motion —
  * with one exception at the end of this file: overlay entrances, because Radix
  * holds an overlay's unmount on a CSS animation and has no other way to know
  * when the exit is finished.
@@ -154,12 +173,22 @@
       --color-brass-ink: oklch(0.51 0.09 82);
       --color-clay: oklch(0.57 0.12 38);
       --color-parchment: oklch(0.96 0.02 85);
+      --color-warning: oklch(0.49 0.11 68);
+      --color-warning-soft: oklch(0.96 0.03 80);
+      --color-warning-line: oklch(0.87 0.06 80);
       --color-success: oklch(0.47 0.11 155);
       --color-success-soft: oklch(0.96 0.03 155);
       --color-success-line: oklch(0.87 0.06 155);
       --color-info: oklch(0.47 0.1 245);
       --color-info-soft: oklch(0.96 0.02 245);
       --color-info-line: oklch(0.88 0.05 245);
+      --color-notes-top: oklch(0.965 0.004 270);
+      --color-notes-mid: oklch(0.925 0.006 270);
+      --color-notes-bottom: oklch(0.865 0.008 270);
+      --color-notes-card: oklch(0.988 0.003 270);
+      --color-notes-card-edge: oklch(0.8 0.008 270 / 65%);
+      --color-notes-line: oklch(0.55 0.01 270 / 38%);
+      --color-notes-shadow: oklch(0.18 0.01 270 / 24%);
     }
 
     @variant dark {
@@ -212,12 +241,22 @@
       --color-brass-ink: oklch(0.82 0.1 82);
       --color-clay: oklch(0.64 0.12 38);
       --color-parchment: oklch(0.96 0.02 85);
+      --color-warning: oklch(0.82 0.12 80);
+      --color-warning-soft: oklch(0.24 0.05 80);
+      --color-warning-line: oklch(0.38 0.07 80);
       --color-success: oklch(0.79 0.13 155);
       --color-success-soft: oklch(0.22 0.045 155);
       --color-success-line: oklch(0.36 0.07 155);
       --color-info: oklch(0.8 0.09 245);
       --color-info-soft: oklch(0.22 0.04 245);
       --color-info-line: oklch(0.36 0.06 245);
+      --color-notes-top: oklch(0.265 0.007 270);
+      --color-notes-mid: oklch(0.195 0.006 270);
+      --color-notes-bottom: oklch(0.11 0.004 270);
+      --color-notes-card: oklch(0.255 0.008 270);
+      --color-notes-card-edge: oklch(1 0 0 / 14%);
+      --color-notes-line: oklch(1 0 0 / 22%);
+      --color-notes-shadow: oklch(0 0 0 / 55%);
     }
   }
 }

@@ -2,6 +2,7 @@ import { Icon } from '@/components/ui/icon';
 import { NativeOnlyAnimatedView } from '@/components/ui/native-only-animated-view';
 import { cn } from '@/lib/utils';
 import { GlassFill } from '@/ui/glass';
+import { KeyboardAvoidingView } from '@/ui/keyboard';
 import * as DialogPrimitive from '@rn-primitives/dialog';
 import X from 'lucide-react-native/icons/x';
 import * as React from 'react';
@@ -62,12 +63,28 @@ function DialogOverlay({
           exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}
           as="Pressable"
         >
-          <NativeOnlyAnimatedView
-            entering={FadeIn.delay(50).reduceMotion(ReduceMotion.System)}
-            exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}
+          {/*
+            A dialog is centred in the window, so on Android its lower half sat
+            behind the keyboard: the card's own scroll had nothing to scroll
+            because the content fitted its viewport, and the focused field kept
+            its last line under the keyboard. The avoiding view shrinks the
+            centring area by the keyboard's height, which re-centres the card
+            above the keyboard and gives the inner scroll a shorter viewport to
+            scroll within. `box-none` keeps the backdrop press working around
+            the card.
+          */}
+          <KeyboardAvoidingView
+            behavior="padding"
+            pointerEvents="box-none"
+            style={{ flex: 1, width: '100%', justifyContent: 'center' }}
           >
-            <>{children}</>
-          </NativeOnlyAnimatedView>
+            <NativeOnlyAnimatedView
+              entering={FadeIn.delay(50).reduceMotion(ReduceMotion.System)}
+              exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}
+            >
+              <>{children}</>
+            </NativeOnlyAnimatedView>
+          </KeyboardAvoidingView>
         </NativeOnlyAnimatedView>
       </DialogPrimitive.Overlay>
     </FullWindowOverlay>

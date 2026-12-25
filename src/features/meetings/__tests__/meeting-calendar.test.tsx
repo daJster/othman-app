@@ -27,6 +27,20 @@ describe('MeetingCalendar', () => {
     expect(screen.getByTestId('calendar-day:2026-05-09')).toBeTruthy();
   });
 
+  it('lays the grid out as six weeks of seven days', async () => {
+    await render(
+      <MeetingCalendar selectedDate={SELECTED} onSelect={jest.fn()} />,
+    );
+
+    // A flat wrapping row of percentage cells used to fit only six days, which
+    // emptied a column and shifted every later week off its weekday.
+    for (let week = 0; week < 6; week++) {
+      const row = screen.getByTestId(`calendar-week:${week}`);
+
+      expect(within(row).getAllByTestId(/^calendar-day:/)).toHaveLength(7);
+    }
+  });
+
   it('reports the selected day as a local date', async () => {
     const onSelect = jest.fn();
     await render(

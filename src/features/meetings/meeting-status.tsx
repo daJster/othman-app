@@ -45,12 +45,14 @@ const WAVE_SPREAD = 2.2;
 
 const TONE_TEXT: Readonly<Record<StatusTone, string>> = {
   positive: 'text-success',
+  warning: 'text-warning',
   info: 'text-info',
   neutral: 'text-muted-foreground',
 };
 
 const TONE_ICON: Readonly<Record<StatusTone, IconTone>> = {
   positive: 'success',
+  warning: 'warning',
   info: 'info',
   neutral: 'muted',
 };

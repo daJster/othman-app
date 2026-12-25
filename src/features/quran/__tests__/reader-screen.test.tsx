@@ -1,6 +1,6 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { render } from '@/test-utils/render';
-import { Share } from 'react-native';
+import { Platform, Share } from 'react-native';
 import type { EditionBboxes, QuranEdition } from '@/core/types';
 import { readerStore } from '../store/reader-store.instance';
 import { ReaderScreen } from '../reader-screen';
@@ -19,6 +19,7 @@ import { ReaderScreen } from '../reader-screen';
 const mockRouter = {
   canGoBack: jest.fn(() => true),
   back: jest.fn(),
+  push: jest.fn(),
   replace: jest.fn(),
   setParams: jest.fn(),
 };
@@ -26,7 +27,17 @@ const mockRouter = {
 const mockUseQuranCatalog = jest.fn();
 const mockUseEditionBboxes = jest.fn();
 
-jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
+jest.mock('expo-router', () => {
+  const { useEffect } = require('react');
+
+  return {
+    useRouter: () => mockRouter,
+    // The reader arms its boot surface on first focus; in a bare renderer the
+    // screen is "focused" as soon as it mounts.
+    useFocusEffect: (effect: () => void | (() => void)) =>
+      useEffect(effect, [effect]),
+  };
+});
 
 jest.mock('expo-haptics', () => ({
   impactAsync: jest.fn(() => Promise.resolve()),
@@ -63,11 +74,28 @@ jest.mock('@expo/ui', () => {
   return {
     BottomSheet: ({
       isPresented,
+      onDismiss,
       children,
+      testID,
     }: {
       isPresented?: boolean;
+      onDismiss?: () => void;
       children?: unknown;
-    }) => (isPresented ? children : null),
+      testID?: string;
+    }) =>
+      isPresented
+        ? React.createElement(
+            React.Fragment,
+            null,
+            onDismiss && testID
+              ? React.createElement(Pressable, {
+                  testID: `${testID}-backdrop`,
+                  onPress: onDismiss,
+                })
+              : null,
+            children as never,
+          )
+        : null,
     Host: ({ children }: { children?: unknown }) => children,
     RNHostView: ({ children }: { children?: unknown }) => children,
     Column: ({ children }: { children?: unknown }) => children,
@@ -128,11 +156,22 @@ jest.mock('../use-page-prefetch', () => ({
   usePagePrefetch: () => undefined,
 }));
 
-const mockUseAyahContent = jest.fn();
+// The panels own their own query suites; here the question is only which
+// destination the selected-ayah bubble opens.
+jest.mock('../components/tafsir-panel', () => ({
+  TafsirPanel: () => {
+    const { Text } = require('react-native');
 
-jest.mock('../use-ayah-content', () => ({
-  useAyahContent: (absoluteNumber: number | null) =>
-    mockUseAyahContent(absoluteNumber),
+    return <Text testID="tafsir-panel-stub">Tafsir panel</Text>;
+  },
+}));
+
+jest.mock('../components/notes-panel', () => ({
+  NotesPanel: () => {
+    const { Text } = require('react-native');
+
+    return <Text testID="notes-panel-stub">Notes panel</Text>;
+  },
 }));
 
 const EDITION_1: QuranEdition = {
@@ -236,6 +275,7 @@ const bboxesReady = {
 beforeEach(() => {
   mockRouter.canGoBack.mockReset().mockReturnValue(true);
   mockRouter.back.mockReset();
+  mockRouter.push.mockReset();
   mockRouter.replace.mockReset();
   mockRouter.setParams.mockReset();
 
@@ -265,24 +305,6 @@ beforeEach(() => {
 
   mockUseQuranCatalog.mockReset();
   mockUseEditionBboxes.mockReset();
-  mockUseAyahContent.mockReset();
-  mockUseAyahContent.mockReturnValue({
-    state: {
-      status: 'ready',
-      data: {
-        absoluteNumber: 1,
-        text: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
-        numberInSurah: 1,
-        juz: 1,
-        manzil: 1,
-        page: 1,
-        ruku: 1,
-        hizbQuarter: 1,
-        sajda: false,
-      },
-    },
-    isFetching: false,
-  });
 
   readerStore.setState(readerStore.getInitialState(), true);
   // Storage is not under test here: start as if `restore()` had already run.
@@ -374,6 +396,42 @@ describe('ReaderScreen boot', () => {
 
     expect(screen.getByTestId('reader-loading')).toBeTruthy();
     expect(screen.queryByTestId('mushaf-image')).toBeNull();
+  });
+
+  it('holds the branded loader over the page it is already painting', async () => {
+    mockUseQuranCatalog.mockReturnValue(catalogReady);
+    mockUseEditionBboxes.mockReturnValue(bboxesReady);
+
+    await render(<ReaderScreen />);
+
+    // Everything resolved in a few frames: the emblem and bar are still up...
+    expect(screen.getByTestId('reader-boot-loading')).toBeTruthy();
+    // ...over a page that is already mounted and painted behind them.
+    expect(screen.getByTestId('mushaf-page:1')).toBeTruthy();
+
+    // The hold is deliberate (1 s), not a side effect of the fetch: half a
+    // second after the data is in, the surface is still there.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(screen.getByTestId('reader-boot-loading')).toBeTruthy();
+
+    await waitFor(
+      () => expect(screen.queryByTestId('reader-boot-loading')).toBeNull(),
+      { timeout: 2000 },
+    );
+  });
+
+  it('does not hold the loader over a failure', async () => {
+    mockUseQuranCatalog.mockReturnValue({
+      state: { status: 'error', error: new Error('offline'), retry: jest.fn() },
+      isFetching: false,
+    });
+
+    await render(<ReaderScreen />);
+
+    expect(screen.queryByTestId('reader-boot-loading')).toBeNull();
+    expect(screen.getByText('Something went wrong')).toBeTruthy();
   });
 
   it('retries a failed bbox download without reloading the catalog', async () => {
@@ -475,7 +533,9 @@ describe('ReaderScreen deep link', () => {
   it('applies the link once, so a later page turn sticks', async () => {
     const view = await render(<ReaderScreen initialPage={12} />);
 
-    await fireEvent.press(screen.getByTestId('reader-next'));
+    await act(async () => {
+      readerStore.getState().goNextPage();
+    });
     expect(readerStore.getState().page).toBe(13);
 
     await view.rerender(<ReaderScreen initialPage={12} />);
@@ -483,18 +543,42 @@ describe('ReaderScreen deep link', () => {
     expect(readerStore.getState().page).toBe(13);
   });
 
-  it('keeps the route segment in sync with the page', async () => {
+  it('keeps the route segment in sync with the page on web', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+
+    try {
+      await render(<ReaderScreen initialPage={12} />);
+
+      await act(async () => {
+        readerStore.getState().goNextPage();
+      });
+
+      await waitFor(() =>
+        expect(mockRouter.setParams).toHaveBeenCalledWith({
+          page: '13',
+          surah: undefined,
+          ayah: undefined,
+        }),
+      );
+    } finally {
+      platform.restore();
+    }
+  });
+
+  /*
+   * A phone has no address bar, and `setParams` is a navigation state update:
+   * syncing it re-rendered the whole reader on every turn, right after the
+   * pager had committed the page.
+   */
+  it('leaves the route alone on a phone', async () => {
     await render(<ReaderScreen initialPage={12} />);
 
-    await fireEvent.press(screen.getByTestId('reader-next'));
+    await act(async () => {
+      readerStore.getState().goNextPage();
+    });
 
-    await waitFor(() =>
-      expect(mockRouter.setParams).toHaveBeenCalledWith({
-        page: '13',
-        surah: undefined,
-        ayah: undefined,
-      }),
-    );
+    expect(readerStore.getState().page).toBe(13);
+    expect(mockRouter.setParams).not.toHaveBeenCalled();
   });
 
   it('does not re-apply the link after an edition switch remounts the body', async () => {
@@ -548,6 +632,187 @@ describe('ReaderScreen selection', () => {
 
     expect(readerStore.getState().ayahKey).toBeNull();
   });
+
+  it('shows the ayah actions while selected and removes them on deselect', async () => {
+    await render(<ReaderScreen />);
+
+    expect(screen.queryByTestId('ayah-actions-bubble')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+
+    expect(screen.getByTestId('ayah-actions-bubble')).toBeTruthy();
+    expect(screen.getByTestId('ayah-action-listen')).toBeTruthy();
+    expect(screen.getByTestId('ayah-action-tafsir')).toBeTruthy();
+    expect(screen.getByTestId('ayah-action-notes')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
+
+    expect(screen.queryByTestId('ayah-actions-bubble')).toBeNull();
+  });
+
+  it('keeps the header visible through selection and margin taps', async () => {
+    await render(<ReaderScreen />);
+
+    expect(screen.queryByTestId('ayah-overlay-backdrop')).toBeNull();
+    expect(screen.getByTestId('reader-header')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+
+    expect(screen.getByTestId('reader-header')).toBeTruthy();
+    expect(screen.getByTestId('ayah-actions-bubble')).toBeTruthy();
+  });
+
+  it('opens the Notes page from the bubble for the selected ayah', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    await fireEvent.press(screen.getByTestId('ayah-action-notes'));
+
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      pathname: '/quran/notes',
+      params: { page: '1', surah: '1', ayah: '1' },
+    });
+    expect(screen.queryByTestId('notes-panel-stub')).toBeNull();
+    expect(readerStore.getState().ayahKey).toBe('1');
+  });
+});
+
+describe('ReaderScreen ayah action stateflow', () => {
+  beforeEach(() => {
+    mockUseQuranCatalog.mockReturnValue(catalogReady);
+    mockUseEditionBboxes.mockReturnValue(bboxesReady);
+  });
+
+  it('hides the mounted bubble while the audio sheet is open and brings it back on close', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
+
+    expect(screen.getByTestId('audio-identity')).toBeTruthy();
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('none');
+    expect(
+      screen.getByTestId('ayah-action-listen', { includeHiddenElements: true })
+        .props.accessibilityState,
+    ).toMatchObject({ selected: true });
+
+    await fireEvent.press(screen.getByTestId('audio-close'));
+
+    expect(screen.queryByTestId('audio-identity')).toBeNull();
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+    expect(
+      screen.getByTestId('ayah-action-listen', { includeHiddenElements: true })
+        .props.accessibilityState,
+    ).toMatchObject({ selected: false });
+  });
+
+  it('dismisses only the overlay when outside is tapped while a sheet is open', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
+
+    // A page tap behind the overlay must not clear the selection.
+    await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
+
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(screen.getByTestId('audio-identity')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('audio-sheet-backdrop'));
+
+    expect(screen.queryByTestId('audio-identity')).toBeNull();
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+  });
+
+  it('hides the bubble for the tafsir panel and restores it on dismiss', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    await fireEvent.press(screen.getByTestId('ayah-action-tafsir'));
+
+    expect(screen.getByTestId('tafsir-panel-stub')).toBeTruthy();
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('none');
+    expect(
+      screen.getByTestId('ayah-action-tafsir', { includeHiddenElements: true })
+        .props.accessibilityState,
+    ).toMatchObject({ selected: true });
+
+    await fireEvent.press(screen.getByTestId('ayah-panel-close'));
+
+    expect(screen.queryByTestId('tafsir-panel-stub')).toBeNull();
+    expect(readerStore.getState().ayahKey).toBe('1');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+  });
+
+  it('returns the bubble for a new ayah selected while the audio sheet is open', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
+    await fireEvent.press(screen.getByTestId('audio-next'));
+
+    expect(readerStore.getState().ayahKey).toBe('2');
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('none');
+
+    await fireEvent.press(screen.getByTestId('audio-close'));
+
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+    expect(
+      screen.getByTestId('ayah:2:0').props.accessibilityState,
+    ).toMatchObject({ selected: true });
+
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
+
+    expect(screen.getByTestId('audio-identity').props.children).toContain(
+      'Ayah 2',
+    );
+  });
+
+  it('clears the selection when the page backdrop is tapped while the bubble is visible', async () => {
+    await render(<ReaderScreen />);
+
+    await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    expect(
+      screen.getByTestId('ayah-actions-bubble', { includeHiddenElements: true })
+        .props.pointerEvents,
+    ).toBe('box-none');
+
+    await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
+
+    expect(readerStore.getState().ayahKey).toBeNull();
+    expect(screen.queryByTestId('ayah-actions-bubble')).toBeNull();
+    expect(screen.getByTestId('reader-header')).toBeTruthy();
+  });
 });
 
 describe('ReaderScreen exit', () => {
@@ -581,43 +846,65 @@ describe('ReaderScreen chrome', () => {
     mockUseEditionBboxes.mockReturnValue(bboxesReady);
   });
 
-  it('hides and restores the chrome from the margin, without a selection', async () => {
+  it('keeps the header visible and ignores the margin without a selection', async () => {
     await render(<ReaderScreen />);
 
     expect(screen.getByTestId('reader-header')).toBeTruthy();
-
-    await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
-
-    expect(screen.queryByTestId('reader-header')).toBeNull();
-    expect(screen.queryByTestId('reader-footer')).toBeNull();
-
-    await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
-
-    expect(screen.getByTestId('reader-header')).toBeTruthy();
+    expect(screen.queryByTestId('ayah-overlay-backdrop')).toBeNull();
+    expect(readerStore.getState().ayahKey).toBeNull();
   });
 
-  it('clears a selected ayah instead of hiding the chrome', async () => {
+  it('clears a selected ayah without hiding the chrome', async () => {
     await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
     await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
 
     expect(readerStore.getState().ayahKey).toBeNull();
-    // The same tap must not also hide the controls.
     expect(screen.getByTestId('reader-header')).toBeTruthy();
   });
 
-  it('turns pages from the footer and disables the boundary', async () => {
+  it('keeps the web footer visible whenever the edition is ready', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+
+    try {
+      await render(<ReaderScreen />);
+
+      expect(screen.getByTestId('reader-footer')).toBeTruthy();
+      expect(screen.queryByTestId('ayah-overlay-backdrop')).toBeNull();
+      await fireEvent.press(screen.getByTestId('ayah:1:0'));
+      expect(screen.getByTestId('reader-footer')).toBeTruthy();
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it('leaves pagination to the swipe on a phone', async () => {
     await render(<ReaderScreen />);
 
-    expect(
-      screen.getByTestId('reader-prev').props.accessibilityState,
-    ).toMatchObject({ disabled: true });
+    // The footer's counter and arrows are a browser affordance; a phone turns
+    // the page with the gesture, and the space belongs to the scan.
+    expect(screen.queryByTestId('reader-footer')).toBeNull();
+    expect(screen.getByTestId('reader-header')).toBeTruthy();
+  });
 
-    await fireEvent.press(screen.getByTestId('reader-next'));
+  it('turns pages from the footer on web and disables the boundary', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
 
-    expect(readerStore.getState().page).toBe(2);
-    expect(screen.getByText('Page 2')).toBeTruthy();
+    try {
+      await render(<ReaderScreen />);
+
+      expect(
+        screen.getByTestId('reader-prev').props.accessibilityState,
+      ).toMatchObject({ disabled: true });
+
+      await fireEvent.press(screen.getByTestId('reader-next'));
+
+      expect(readerStore.getState().page).toBe(2);
+      expect(screen.getByText('Page 2')).toBeTruthy();
+    } finally {
+      platform.restore();
+    }
   });
 
   it('jumps to a surah from the searchable picker', async () => {
@@ -633,19 +920,14 @@ describe('ReaderScreen chrome', () => {
     expect(screen.queryByTestId('surah-search')).toBeNull();
   });
 
-  it('opens the Read panel with the selected ayah content', async () => {
+  it('opens Tafsir from the selected-ayah bubble', async () => {
     await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
+    await fireEvent.press(screen.getByTestId('ayah-action-tafsir'));
 
-    expect(mockUseAyahContent).toHaveBeenLastCalledWith(1);
-
-    await fireEvent.press(screen.getByTestId('reader-menu'));
-    await fireEvent.press(screen.getByTestId('reader-menu-read'));
-
-    expect(screen.getByTestId('ayah-block:quran').props.children).toContain(
-      'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
-    );
+    expect(screen.getByTestId('tafsir-panel-stub')).toBeTruthy();
+    expect(screen.getByTestId('ayah-panel-identity')).toBeTruthy();
     // The chrome keeps the selection the panel is about.
     expect(readerStore.getState().ayahKey).toBe('1');
   });
@@ -751,8 +1033,7 @@ describe('ReaderScreen audio', () => {
     await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
-    await fireEvent.press(screen.getByTestId('reader-menu'));
-    await fireEvent.press(screen.getByTestId('reader-menu-audio'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
 
     expect(screen.getByTestId('audio-identity').props.children).toContain(
       'Al-Fatihah',
@@ -768,8 +1049,7 @@ describe('ReaderScreen audio', () => {
     await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
-    await fireEvent.press(screen.getByTestId('reader-menu'));
-    await fireEvent.press(screen.getByTestId('reader-menu-audio'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
 
     // The first ayah has nowhere to go backwards without wrap.
     expect(
@@ -788,8 +1068,7 @@ describe('ReaderScreen audio', () => {
     const view = await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
-    await fireEvent.press(screen.getByTestId('reader-menu'));
-    await fireEvent.press(screen.getByTestId('reader-menu-audio'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
 
     mockAudioStatus = { ...mockAudioStatus, isLoaded: true, duration: 10 };
     await view.rerender(<ReaderScreen />);
@@ -809,8 +1088,7 @@ describe('ReaderScreen audio', () => {
     await render(<ReaderScreen />);
 
     await fireEvent.press(screen.getByTestId('ayah:1:0'));
-    await fireEvent.press(screen.getByTestId('reader-menu'));
-    await fireEvent.press(screen.getByTestId('reader-menu-audio'));
+    await fireEvent.press(screen.getByTestId('ayah-action-listen'));
     await fireEvent.press(screen.getByTestId('audio-close'));
 
     expect(screen.queryByTestId('audio-identity')).toBeNull();

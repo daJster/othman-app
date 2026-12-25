@@ -1,6 +1,7 @@
 export type { UserRole } from './user';
 export type { AuthUser, Unsubscribe, AuthErrorCode, AuthResult } from './auth';
 export type { AccountData } from './account';
+export type { Group, GroupKind, GroupRole } from './group';
 export type { DateKey } from './date';
 export type {
   Attendee,

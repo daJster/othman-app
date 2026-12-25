@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
-import { Pressable, Text } from 'react-native';
+import {
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react-native';
+import { Dimensions, Pressable, StyleSheet, Text } from 'react-native';
 import { ALL_READERS } from '@/core/config';
 import { AudioSheet } from '../components/audio-sheet';
 import type { AyahAudioController } from '../use-ayah-audio';
@@ -40,8 +45,20 @@ function MockSwitch({
   return <Pressable testID={testID} onPress={() => onValueChange(!value)} />;
 }
 
-function MockPicker({ children }: { children?: ReactNode }) {
-  return <>{children}</>;
+function MockPicker({
+  children,
+  onValueChange,
+  testID,
+}: {
+  children?: ReactNode;
+  onValueChange: (value: string) => void;
+  testID?: string;
+}) {
+  return (
+    <Pressable testID={testID} onPress={() => onValueChange('reciter-2')}>
+      {children}
+    </Pressable>
+  );
 }
 function MockPickerItem({ label }: { label: string }) {
   return <Text>{label}</Text>;
@@ -69,6 +86,11 @@ jest.mock('@expo/ui', () => ({
 }));
 
 const SELECTED = { surah: 2, ayah: 255, absoluteNumber: 262 };
+
+function maxBodyHeight() {
+  const { height } = Dimensions.get('window');
+  return Math.round(Math.max(220, Math.min(560, height * 0.6)));
+}
 
 function controller(
   overrides: Partial<AyahAudioController> = {},
@@ -132,6 +154,9 @@ describe('AudioSheet', () => {
     expect(screen.getByTestId('audio-identity').props.children).toContain(
       'Al-Baqarah',
     );
+    expect(screen.getByTestId('audio-toggle').props.accessibilityLabel).toBe(
+      'Play',
+    );
 
     await fireEvent.press(screen.getByTestId('audio-toggle'));
     expect(audio.toggle).toHaveBeenCalledTimes(1);
@@ -141,6 +166,29 @@ describe('AudioSheet', () => {
 
     expect(props.onPrevious).toHaveBeenCalledTimes(1);
     expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('relabels the primary transport action as pause while playing', async () => {
+    const { view } = renderSheet({ audio: controller({ playing: true }) });
+
+    await view;
+
+    expect(screen.getByTestId('audio-toggle').props.accessibilityLabel).toBe(
+      'Pause',
+    );
+  });
+
+  it('scrolls the body within a window-bound height', async () => {
+    const { view } = renderSheet();
+
+    await view;
+
+    const scroll = screen.getByTestId('audio-sheet-scroll');
+    expect(StyleSheet.flatten(scroll.props.style)).toMatchObject({
+      maxHeight: maxBodyHeight(),
+    });
+    expect(within(scroll).getByTestId('audio-toggle')).toBeTruthy();
+    expect(within(scroll).getByTestId('audio-wrap')).toBeTruthy();
   });
 
   it('disables the steps at the boundaries instead of hiding them', async () => {
@@ -174,22 +222,28 @@ describe('AudioSheet', () => {
     await fireEvent.press(screen.getByTestId('audio-seek'));
     expect(audio.seekTo).toHaveBeenCalledWith(42);
 
+    await fireEvent.press(screen.getByTestId('audio-reciter'));
+    expect(props.onReciterChange).toHaveBeenCalledWith('reciter-2');
+
     await fireEvent.press(screen.getByTestId('audio-auto-read'));
     expect(props.onAutoReadChange).toHaveBeenCalledWith(true);
 
     await fireEvent.press(screen.getByTestId('audio-wrap'));
     expect(props.onWrapChange).toHaveBeenCalledWith(true);
-
-    expect(props.onReciterChange).not.toHaveBeenCalled();
   });
 
-  it('offers a retry instead of a silent failure', async () => {
+  it('offers a retry beside the transport instead of a silent failure', async () => {
     const audio = controller({ error: 'offline', isLoaded: false });
     const { view } = renderSheet({ audio });
 
     await view;
 
-    expect(screen.getByTestId('audio-error')).toBeTruthy();
+    const scroll = screen.getByTestId('audio-sheet-scroll');
+    const error = within(scroll).getByTestId('audio-error');
+    expect(error).toBeTruthy();
+    expect(
+      screen.getByTestId('audio-toggle').props.accessibilityState,
+    ).toMatchObject({ disabled: true });
 
     await fireEvent.press(screen.getByTestId('audio-retry'));
 

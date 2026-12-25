@@ -39,6 +39,7 @@
     "expo-audio": "~58.0.11",
     "expo-auth-session": "~58.0.17",
     "expo-blur": "~58.0.5",
+    "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.14",
     "expo-crypto": "~58.0.7",
     "expo-dev-client": "~58.0.18",
@@ -52,6 +53,7 @@
     "expo-linking": "~58.0.16",
     "expo-localization": "~58.0.5",
     "expo-router": "~58.0.30",
+    "expo-screen-orientation": "~58.0.4",
     "expo-splash-screen": "~58.0.13",
     "expo-status-bar": "~58.0.4",
     "expo-symbols": "~58.0.4",
@@ -61,12 +63,14 @@
     "firebase": "^12.19.0",
     "i18next": "^26.5.10",
     "lucide-react-native": "^1.66.0",
+    "panelui-native": "^1.5.0",
     "radix-ui": "^1.8.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-i18next": "^17.1.8",
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",
+    "react-native-keyboard-controller": "1.22.7",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
@@ -96,7 +100,7 @@
     "typescript-eslint": "^8.71.0"
   },
   "scripts": {
-    "start": "node --max-old-space-size=8192 ./node_modules/expo/bin/cli start",
+    "start": "node scripts/start.mjs",
     "dev": "node scripts/dev-all.mjs",
     "dev:web": "node scripts/dev-all.mjs --web",
     "mock": "node --env-file-if-exists=.env server/mockServer.ts",
@@ -126,7 +130,8 @@
     "test": "jest",
     "test:server": "node --test --test-reporter=spec server/**/*.test.ts",
     "test:watch": "jest --watch",
-    "verify": "npm run typecheck && npm run typecheck:core && npm run check:core && npm run check:i18n && npm run lint && npm run format:check && npm run test:server && npm test"
+    "verify": "npm run typecheck && npm run typecheck:core && npm run check:core && npm run check:i18n && npm run lint && npm run format:check && npm run test:server && npm test",
+    "start:offline": "node --max-old-space-size=8192 ./node_modules/expo/bin/cli start"
   },
   "private": true
 }

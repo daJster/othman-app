@@ -1,18 +1,23 @@
-import { useContext, type ReactNode } from 'react';
+import { useContext, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Modal,
+  Platform,
   Pressable,
-  ScrollView,
   View,
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
+  Easing,
   FadeIn,
   FadeOut,
   ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { useReducedMotion } from '@/ui/motion';
 import { Button } from '../button';
 import { Icon } from '../icon';
 import { Text } from '../text';
@@ -21,32 +26,45 @@ import { Text } from '../text';
  * A side panel that keeps the page underneath visible.
  *
  * A drawer is for a secondary, self-contained task or a detail view — here it
- * is the full profile card, opened from the account header. It is deliberately
- * not the reader's bottom sheet: the reader's sheets are decisions about text,
- * while this is a reference surface that can stay open beside the page on a
- * wide screen.
+ * is the profile, which holds both the reference view and the form that changes
+ * it. The panel is deliberately *not* the reader's bottom sheet: the reader's
+ * sheets are decisions about text, while this is a surface that can stay open
+ * beside the page.
  *
- * On phones it still slides in from the inline end and covers most of the
- * width, because a 420 px panel on a 375 px screen would be a sheet pretending
- * to be a drawer. The scrim dismisses, the close control dismisses, and Android
- * back dismisses through `onRequestClose`.
+ * **It slides.** The panel enters from the physical right edge in `SLIDE_MS`
+ * with the same curve as the app's other authored motion, and leaves faster than
+ * it arrives. A panel that only fades gives no clue where it came from.
+ *
+ * **The body belongs to the caller.** The drawer owns the chrome — scrim,
+ * header, dismissal — and renders whatever it is given below the header. That
+ * is what lets the profile panel put a form with a sticky footer inside it, and
+ * the same panel sit inside a page route.
+ *
+ * On phones the panel covers most of the width, because a 420 px panel on a
+ * 375 px screen would be a sheet pretending to be a drawer. The scrim
+ * dismisses, the close control dismisses, and Android back dismisses through
+ * `onRequestClose`.
  */
 export type DrawerProps = {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Rendered after the title, before the close control (a dirty dot, a count). */
+  headerAccessory?: ReactNode;
   children: ReactNode;
-  footer?: ReactNode;
   testID?: string;
   closeTestID?: string;
 };
+
+const SLIDE_MS = 200;
+const EXIT_MS = 150;
 
 export function Drawer({
   open,
   onClose,
   title,
+  headerAccessory,
   children,
-  footer,
   testID,
   closeTestID,
 }: DrawerProps) {
@@ -62,6 +80,31 @@ export function Drawer({
   };
   const { width } = useWindowDimensions();
   const panelWidth = Math.min(420, Math.max(300, width - 32));
+  const reducedMotion = useReducedMotion();
+
+  /*
+   * The entrance is a time-defined transform, not a layout-animation preset:
+   * the panel is already mounted when it opens, so the slide is driven from
+   * `panelWidth` to 0 on `open`, with the same 200 ms out-cubic the app uses
+   * elsewhere. Reduced motion puts it in place instead of moving it.
+   */
+  const x = useSharedValue(panelWidth);
+
+  useEffect(() => {
+    x.value =
+      open && !reducedMotion
+        ? withTiming(0, {
+            duration: SLIDE_MS,
+            easing: Easing.out(Easing.cubic),
+          })
+        : open
+          ? 0
+          : panelWidth;
+  }, [open, panelWidth, reducedMotion, x]);
+
+  const slideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.value }],
+  }));
 
   return (
     <Modal
@@ -69,12 +112,13 @@ export function Drawer({
       transparent
       animationType="none"
       statusBarTranslucent
+      navigationBarTranslucent={Platform.OS === 'android'}
       onRequestClose={onClose}
     >
       <View className="flex-1 flex-row bg-black/50">
         <Animated.View
-          entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
-          exiting={FadeOut.duration(120).reduceMotion(ReduceMotion.System)}
+          entering={FadeIn.duration(SLIDE_MS).reduceMotion(ReduceMotion.System)}
+          exiting={FadeOut.duration(EXIT_MS).reduceMotion(ReduceMotion.System)}
           className="flex-1"
         >
           <Pressable
@@ -87,19 +131,20 @@ export function Drawer({
 
         <Animated.View
           testID={testID}
-          entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)}
-          exiting={FadeOut.duration(140).reduceMotion(ReduceMotion.System)}
-          style={{ width: panelWidth }}
+          style={[{ width: panelWidth }, slideStyle]}
           className="h-full border-l border-border bg-background"
           accessibilityViewIsModal
         >
           <View
-            className="flex-row items-center justify-between gap-3 border-b border-border px-4 py-3"
+            className="flex-row items-center gap-3 border-b border-border px-4 py-3"
             style={{ paddingTop: insets.top + 12 }}
           >
-            <Text variant="subtitle" className="flex-1" numberOfLines={1}>
-              {title}
-            </Text>
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <Text variant="subtitle" className="shrink" numberOfLines={1}>
+                {title}
+              </Text>
+              {headerAccessory}
+            </View>
             <Button
               variant="ghost"
               size="icon"
@@ -111,24 +156,7 @@ export function Drawer({
             </Button>
           </View>
 
-          <ScrollView
-            className="flex-1"
-            contentContainerClassName="gap-5 p-4"
-            showsVerticalScrollIndicator={false}
-          >
-            {children}
-          </ScrollView>
-
-          {footer ? (
-            <View
-              className="gap-2 border-t border-border px-4 pt-3"
-              style={{ paddingBottom: insets.bottom + 12 }}
-            >
-              {footer}
-            </View>
-          ) : (
-            <View style={{ paddingBottom: insets.bottom }} />
-          )}
+          {children}
         </Animated.View>
       </View>
     </Modal>

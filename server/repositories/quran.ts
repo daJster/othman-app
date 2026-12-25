@@ -1,8 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type {
-  QuranBookmarkRecord,
-  QuranNoteRecord,
-  QuranProgressRecord,
+import {
+  isNoteReaction,
+  type NoteReaction,
+  type NoteReactions,
+  type NoteReactionTally,
+  type QuranBookmarkRecord,
+  type QuranNoteRecord,
+  type QuranProgressRecord,
 } from '../contracts.ts';
 
 /**
@@ -40,6 +44,17 @@ type NoteRow = {
   text: string;
   created_at: number;
   updated_at: string;
+  scope: 'personal' | 'shared';
+  group_id: string | null;
+  hidden: number;
+  author_name: string;
+};
+
+type ReactionRow = {
+  note_id: string;
+  reaction: string;
+  count: number;
+  mine: number;
 };
 
 function toProgress(row: ProgressRow): QuranProgressRecord {
@@ -61,7 +76,15 @@ function toBookmark(row: BookmarkRow): QuranBookmarkRecord {
   };
 }
 
-function toNote(row: NoteRow): QuranNoteRecord {
+function emptyNoteReactions(): Record<NoteReaction, NoteReactionTally> {
+  return {
+    heart: { count: 0, mine: false },
+    benefit: { count: 0, mine: false },
+    ameen: { count: 0, mine: false },
+  };
+}
+
+function toNote(row: NoteRow, reactions: NoteReactions): QuranNoteRecord {
   return {
     id: row.id,
     ayah: {
@@ -71,10 +94,65 @@ function toNote(row: NoteRow): QuranNoteRecord {
     },
     text: row.text,
     createdAt: row.created_at,
+    scope: row.scope,
+    groupId: row.group_id,
+    authorId: row.user_id,
+    authorName: row.author_name,
+    hidden: row.hidden === 1,
+    reactions,
   };
 }
 
 export function createQuranRepository(db: DatabaseSync) {
+  function reactionsByNote(
+    noteIds: readonly string[],
+    viewerId: string | null,
+  ): Map<string, NoteReactions> {
+    const tallies = new Map<string, NoteReactions>();
+    if (noteIds.length === 0) return tallies;
+
+    const placeholders = noteIds.map(() => '?').join(', ');
+    const rows = db
+      .prepare(
+        `SELECT note_id, reaction, COUNT(*) AS count,
+                MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
+         FROM quran_note_reactions
+         WHERE note_id IN (${placeholders})
+         GROUP BY note_id, reaction`,
+      )
+      .all(viewerId ?? '', ...noteIds) as ReactionRow[];
+
+    for (const row of rows) {
+      if (!isNoteReaction(row.reaction)) continue;
+
+      const reactions =
+        (tallies.get(row.note_id) as
+          Record<NoteReaction, NoteReactionTally> | undefined) ??
+        emptyNoteReactions();
+      reactions[row.reaction] = {
+        count: Number(row.count),
+        mine: Number(row.mine) === 1,
+      };
+      tallies.set(row.note_id, reactions);
+    }
+
+    return tallies;
+  }
+
+  function withReactions(
+    rows: readonly NoteRow[],
+    viewerId: string | null,
+  ): QuranNoteRecord[] {
+    const tallies = reactionsByNote(
+      rows.map((row) => row.id),
+      viewerId,
+    );
+
+    return rows.map((row) =>
+      toNote(row, tallies.get(row.id) ?? emptyNoteReactions()),
+    );
+  }
+
   return {
     /* ── progress ─────────────────────────────────────────────────── */
 
@@ -231,34 +309,81 @@ export function createQuranRepository(db: DatabaseSync) {
 
     /* ── notes ─────────────────────────────────────────────────────── */
 
-    listNotes(userId: string, absoluteNumber?: number): QuranNoteRecord[] {
-      const rows = (
-        absoluteNumber === undefined
-          ? db
-              .prepare(
-                `SELECT * FROM quran_notes
-                 WHERE user_id = ?
-                 ORDER BY created_at DESC`,
-              )
-              .all(userId)
-          : db
-              .prepare(
-                `SELECT * FROM quran_notes
-                 WHERE user_id = ? AND absolute_number = ?
-                 ORDER BY created_at DESC`,
-              )
-              .all(userId, absoluteNumber)
-      ) as NoteRow[];
+    listNotes(input: {
+      userId: string;
+      scope: 'personal' | 'shared';
+      groupId: string | null;
+      /** Leaders see hidden notes so they can unhide them; members never do. */
+      includeHidden?: boolean;
+      absoluteNumber?: number;
+    }): QuranNoteRecord[] {
+      const clauses = ['n.scope = ?'];
+      const values: (string | number)[] = [input.scope];
 
-      return rows.map(toNote);
+      if (input.scope === 'personal') {
+        clauses.push('n.user_id = ?');
+        values.push(input.userId);
+      } else {
+        if (!input.groupId) return [];
+
+        clauses.push('n.group_id = ?');
+        values.push(input.groupId);
+
+        if (!input.includeHidden) clauses.push('n.hidden = 0');
+      }
+
+      if (input.absoluteNumber !== undefined) {
+        clauses.push('n.absolute_number = ?');
+        values.push(input.absoluteNumber);
+      }
+
+      const rows = db
+        .prepare(
+          `SELECT n.*, COALESCE(u.display_name, u.email) AS author_name
+           FROM quran_notes n
+           JOIN users u ON u.id = n.user_id
+           WHERE ${clauses.join(' AND ')}
+           ORDER BY n.hidden ASC, n.created_at DESC`,
+        )
+        .all(...values) as NoteRow[];
+
+      return withReactions(rows, input.userId);
     },
 
     findNote(userId: string, id: string): QuranNoteRecord | null {
       const row = db
-        .prepare('SELECT * FROM quran_notes WHERE user_id = ? AND id = ?')
+        .prepare(
+          `SELECT n.*, COALESCE(u.display_name, u.email) AS author_name
+           FROM quran_notes n
+           JOIN users u ON u.id = n.user_id
+           WHERE n.user_id = ? AND n.id = ?`,
+        )
         .get(userId, id) as NoteRow | undefined;
 
-      return row ? toNote(row) : null;
+      return row ? withReactions([row], userId)[0] : null;
+    },
+
+    /**
+     * A note by id, regardless of owner.
+     *
+     * Moderation and reaction handlers use this: a leader may hide another
+     * member's shared note, so the handler needs to read the note before
+     * deciding. `viewerId` supplies the `mine` flag on the returned tallies.
+     */
+    findNoteById(
+      id: string,
+      viewerId: string | null = null,
+    ): QuranNoteRecord | null {
+      const row = db
+        .prepare(
+          `SELECT n.*, COALESCE(u.display_name, u.email) AS author_name
+           FROM quran_notes n
+           JOIN users u ON u.id = n.user_id
+           WHERE n.id = ?`,
+        )
+        .get(id) as NoteRow | undefined;
+
+      return row ? withReactions([row], viewerId)[0] : null;
     },
 
     /**
@@ -276,17 +401,25 @@ export function createQuranRepository(db: DatabaseSync) {
         absoluteNumber: number;
         text: string;
         createdAt: number;
+        scope?: 'personal' | 'shared';
+        groupId?: string | null;
+        /** Seed/demo only; the API never creates a hidden note directly. */
+        hidden?: boolean;
       },
     ): QuranNoteRecord {
       db.prepare(
         `INSERT INTO quran_notes
-           (id, user_id, surah, ayah, absolute_number, text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (id, user_id, surah, ayah, absolute_number, text, created_at,
+            updated_at, scope, group_id, hidden)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            surah = excluded.surah,
            ayah = excluded.ayah,
            absolute_number = excluded.absolute_number,
            text = excluded.text,
+           scope = excluded.scope,
+           group_id = excluded.group_id,
+           hidden = excluded.hidden,
            updated_at = excluded.updated_at
          WHERE quran_notes.user_id = excluded.user_id`,
       ).run(
@@ -298,6 +431,9 @@ export function createQuranRepository(db: DatabaseSync) {
         note.text,
         note.createdAt,
         new Date().toISOString(),
+        note.scope ?? 'personal',
+        note.groupId ?? null,
+        note.hidden ? 1 : 0,
       );
 
       // A conflicting id owned by another user is a no-op above; read back
@@ -321,6 +457,48 @@ export function createQuranRepository(db: DatabaseSync) {
       }
 
       return this.findNote(userId, id);
+    },
+
+    /** Moderation only: the handler has already checked the leader role. */
+    setNoteHidden(
+      id: string,
+      hidden: boolean,
+      viewerId: string | null = null,
+    ): QuranNoteRecord | null {
+      db.prepare(
+        'UPDATE quran_notes SET hidden = ?, updated_at = ? WHERE id = ?',
+      ).run(hidden ? 1 : 0, new Date().toISOString(), id);
+
+      return this.findNoteById(id, viewerId);
+    },
+
+    /**
+     * Sets, replaces or clears the caller's reaction on one note.
+     *
+     * The handler has already checked that the note is visible and not hidden.
+     * Returns the updated note with tallies for the same viewer.
+     */
+    setNoteReaction(
+      userId: string,
+      noteId: string,
+      reaction: NoteReaction | null,
+    ): QuranNoteRecord | null {
+      if (reaction === null) {
+        db.prepare(
+          'DELETE FROM quran_note_reactions WHERE note_id = ? AND user_id = ?',
+        ).run(noteId, userId);
+      } else {
+        db.prepare(
+          `INSERT INTO quran_note_reactions
+             (note_id, user_id, reaction, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(note_id, user_id) DO UPDATE SET
+             reaction = excluded.reaction,
+             created_at = excluded.created_at`,
+        ).run(noteId, userId, reaction, new Date().toISOString());
+      }
+
+      return this.findNoteById(noteId, userId);
     },
 
     removeNote(userId: string, id: string): boolean {

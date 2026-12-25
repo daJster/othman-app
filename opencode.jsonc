@@ -21,6 +21,16 @@
         "chromium"
       ],
       "enabled": true
+    },
+    "panelui": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "panelui-cli@latest",
+        "mcp"
+      ],
+      "enabled": true
     }
   },
   "compaction": {

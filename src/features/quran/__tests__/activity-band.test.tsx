@@ -34,22 +34,53 @@ type GridProps = {
   columns: number;
   cellSize: number;
   weekStart?: number;
+  testID?: string;
 };
 
 let mockGrid: GridProps | null = null;
 
 jest.mock('@/features/quran/components/activity-grid', () => ({
   ActivityGrid: (props: GridProps) => {
-    mockGrid = props;
+    // Three windows are mounted for the swipe; only the active one is the
+    // window the header and the assertions are about.
+    if (props.testID === 'quran-activity-window') mockGrid = props;
+
     return null;
   },
 }));
 
-/** No stored practice days: the demo grid is the fixture for these cases. */
+/**
+ * No stored practice days: the demo grid is the fixture for these cases. The
+ * array is a single stable reference, like TanStack's structurally-shared cache
+ * data — a fresh `[]` per render would (correctly) rebuild every window.
+ */
+const mockPracticeData: never[] = [];
+
 jest.mock('@/api', () => ({
   api: { practice: { history: { key: () => ['practice', 'history'] } } },
-  useApiQuery: () => ({ data: [], isPending: false }),
+  useApiQuery: () => ({ data: mockPracticeData, isPending: false }),
 }));
+
+/**
+ * Counted through a wrapper so the "preload" case can prove that a turn never
+ * rebuilds a window. The rest of the module stays real.
+ */
+const mockSpanActivity = jest.fn();
+
+jest.mock('@/features/quran/components/use-monthly-activity', () => {
+  const actual = jest.requireActual(
+    '@/features/quran/components/use-monthly-activity',
+  );
+
+  return {
+    ...actual,
+    spanActivity: (end: unknown, language: unknown) => {
+      mockSpanActivity(end, language);
+
+      return actual.spanActivity(end, language);
+    },
+  };
+});
 
 function grid(): GridProps {
   if (!mockGrid) throw new Error('ActivityGrid was not rendered');
@@ -90,14 +121,22 @@ async function swipeActivity(translationX: number) {
   await act(async () => {
     fireGestureHandler(getByGestureTestId('quran-activity-swipe'), [
       { state: State.BEGAN, translationX: 0 },
+      { state: State.ACTIVE, translationX: 0 },
       { state: State.ACTIVE, translationX },
       { state: State.END, translationX, velocityX: 0 },
     ]);
+    // The pager commits after its settle animation.
+    jest.advanceTimersByTime(400);
   });
 }
 
 beforeEach(() => {
   mockGrid = null;
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 describe('ActivityBand', () => {
@@ -212,6 +251,26 @@ describe('ActivityBand', () => {
     expect(screen.getByText('No reading')).toBeTruthy();
     expect(screen.queryByText('Less')).toBeNull();
     expect(screen.queryByText('More')).toBeNull();
+  });
+
+  /*
+   * The board's version of the reader's page preload: all four windows are
+   * built before the first gesture, and a turn only moves the strip. If this
+   * regresses, the build lands inside the interaction again — the delay the
+   * neighbours were added to remove.
+   */
+  it('builds every window once, so a turn never rebuilds one', async () => {
+    mockSpanActivity.mockClear();
+
+    await render(<ActivityBand />);
+
+    const pageCount = 4; // twelve months of history, three per page
+    expect(mockSpanActivity).toHaveBeenCalledTimes(pageCount);
+
+    await swipeActivity(120);
+    await swipeActivity(120);
+
+    expect(mockSpanActivity).toHaveBeenCalledTimes(pageCount);
   });
 
   it('keeps the section rhythm instead of filling a parent', async () => {

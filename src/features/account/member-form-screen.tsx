@@ -2,7 +2,8 @@ import { useRouter } from 'expo-router';
 import Head from 'expo-router/head';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView } from '@/ui/keyboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   api,
@@ -290,7 +291,7 @@ function MemberForm({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       className="flex-1 bg-background"
       testID="member-form"
     >

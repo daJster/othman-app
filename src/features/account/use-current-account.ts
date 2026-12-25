@@ -28,9 +28,9 @@ export function useCurrentAuthUser(): AuthUser | null {
  * forever — the screen must branch on `authUser` first, not on the query state.
  */
 export function useCurrentAccount() {
-  const { user, account, sessionError } = useAuth();
+  const { user, account, sessionError, groups } = useAuth();
 
-  return { authUser: user, ...account, sessionError };
+  return { authUser: user, ...account, sessionError, groups };
 }
 
 /**

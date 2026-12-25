@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 import type {
   ContentBody,
   ContentSource,
@@ -14,8 +14,9 @@ import type { TafsirPanelController } from '../use-tafsir';
  * Content panel surface.
  *
  * Query identity is covered by `use-tafsir.test.tsx`; these cases pin the four
- * honest states per surface, retry, source direction, and that a type change is
- * requested through the controller rather than kept locally.
+ * honest states per surface, retry, source direction, the visible type
+ * switches, and that a type change is requested through the controller rather
+ * than kept locally.
  */
 let mockPanel: TafsirPanelController;
 
@@ -24,7 +25,8 @@ jest.mock('../use-tafsir', () => ({
 }));
 
 jest.mock('@expo/ui', () => {
-  const { Pressable } = require('react-native');
+  const { Pressable } =
+    jest.requireActual<typeof import('react-native')>('react-native');
 
   function MockPicker({
     children,
@@ -32,15 +34,11 @@ jest.mock('@expo/ui', () => {
     testID,
   }: {
     children?: ReactNode;
-    selectedValue: string | number;
     onValueChange: (value: string | number) => void;
     testID?: string;
   }) {
     return (
-      <Pressable
-        testID={testID}
-        onPress={() => onValueChange(testID === 'tafsir-type' ? 'surah' : 180)}
-      >
+      <Pressable testID={testID} onPress={() => onValueChange(3)}>
         {children}
       </Pressable>
     );
@@ -100,6 +98,11 @@ function controller(
   };
 }
 
+function maxContentHeight() {
+  const { height } = Dimensions.get('window');
+  return Math.round(Math.max(200, Math.min(560, height * 0.55)));
+}
+
 beforeEach(() => {
   mockPanel = controller();
 });
@@ -112,12 +115,14 @@ describe('TafsirPanel', () => {
     expect(screen.queryByTestId('tafsir-panel')).toBeNull();
   });
 
-  it('shows loading while the source options are pending', async () => {
+  it('shows a labelled skeleton while the source options are pending', async () => {
     mockPanel = controller({ sources: result({ status: 'pending' }) });
 
     await render(<TafsirPanel ayah={AYAH} />);
 
-    expect(screen.getByTestId('tafsir-loading')).toBeTruthy();
+    const loading = screen.getByTestId('tafsir-loading');
+    expect(loading.props.accessibilityRole).toBe('progressbar');
+    expect(loading.props.accessibilityLabel).toBe('Loading…');
   });
 
   it('retries a failed source list', async () => {
@@ -146,12 +151,14 @@ describe('TafsirPanel', () => {
     expect(screen.queryByTestId('tafsir-content')).toBeNull();
   });
 
-  it('shows loading while a selected source body is pending', async () => {
+  it('shows a labelled skeleton while a selected source body is pending', async () => {
     mockPanel = controller({ content: result({ status: 'pending' }) });
 
     await render(<TafsirPanel ayah={AYAH} />);
 
-    expect(screen.getByTestId('tafsir-loading')).toBeTruthy();
+    const loading = screen.getByTestId('tafsir-loading');
+    expect(loading.props.accessibilityRole).toBe('progressbar');
+    expect(loading.props.accessibilityLabel).toBe('Loading…');
   });
 
   it('retries a failed body', async () => {
@@ -177,13 +184,16 @@ describe('TafsirPanel', () => {
     expect(screen.queryByTestId('tafsir-content')).toBeNull();
   });
 
-  it('renders selectable text with the source direction', async () => {
+  it('renders selectable text with the source direction and a window-bound scroll area', async () => {
     await render(<TafsirPanel ayah={AYAH} />);
 
     const content = screen.getByTestId('tafsir-content');
     const text = screen.getByText('هذا نص التفسير');
 
     expect(content).toBeTruthy();
+    expect(StyleSheet.flatten(content.props.style)).toMatchObject({
+      maxHeight: maxContentHeight(),
+    });
     expect(text.props.selectable).toBe(true);
     expect(StyleSheet.flatten(text.props.style)).toMatchObject({
       writingDirection: 'rtl',
@@ -214,12 +224,36 @@ describe('TafsirPanel', () => {
     });
   });
 
-  it('requests a type change through the controller', async () => {
+  it('shows all four types and switches type in one tap', async () => {
+    mockPanel = controller();
+
     await render(<TafsirPanel ayah={AYAH} />);
 
-    await fireEvent.press(screen.getByTestId('tafsir-type'));
+    expect(screen.getByTestId('tafsir-type')).toBeTruthy();
+    expect(screen.getByText('Tafsir')).toBeTruthy();
+    expect(screen.getByText('E3rab')).toBeTruthy();
+    expect(screen.getByText('Translation')).toBeTruthy();
+    expect(screen.getByText('Surah')).toBeTruthy();
+    expect(
+      screen.getByTestId('tafsir-type:tafsir').props.accessibilityState,
+    ).toMatchObject({ selected: true });
+    expect(
+      screen.getByTestId('tafsir-type:surah').props.accessibilityState,
+    ).toMatchObject({ selected: false });
+
+    await fireEvent.press(screen.getByTestId('tafsir-type:surah'));
 
     expect(mockPanel.setType).toHaveBeenCalledWith('surah');
+  });
+
+  it('changes the source through the native picker', async () => {
+    const setSourceId = jest.fn();
+    mockPanel = controller({ setSourceId });
+
+    await render(<TafsirPanel ayah={AYAH} />);
+    await fireEvent.press(screen.getByTestId('tafsir-source'));
+
+    expect(setSourceId).toHaveBeenCalledWith(3);
   });
 
   it('renders surah information sections for the surah type', async () => {
@@ -232,6 +266,9 @@ describe('TafsirPanel', () => {
       screen.getByTestId('tafsir-surah-section:introduction'),
     ).toBeTruthy();
     expect(screen.queryByTestId('tafsir-source')).toBeNull();
+    expect(
+      StyleSheet.flatten(screen.getByTestId('tafsir-surah-info').props.style),
+    ).toMatchObject({ maxHeight: maxContentHeight() });
   });
 
   it('retries failed surah information', async () => {

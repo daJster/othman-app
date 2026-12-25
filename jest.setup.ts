@@ -29,6 +29,30 @@ jest.mock('expo-font', () => ({
 }));
 
 /**
+ * Native modules the tree now depends on.
+ *
+ * `react-native-keyboard-controller` ships its own Jest mock (views become
+ * plain Views/ScrollViews, hooks return a zero-height keyboard).
+ * `expo-screen-orientation` has none: `lockAsync` is a native call, and the
+ * reader's rotation is a device behaviour, so the test environment answers
+ * "locked" instead of throwing.
+ */
+jest.mock('react-native-keyboard-controller', () =>
+  require('react-native-keyboard-controller/jest'),
+);
+
+jest.mock('expo-screen-orientation', () => ({
+  lockAsync: jest.fn(async () => undefined),
+  unlockAsync: jest.fn(async () => undefined),
+  OrientationLock: {
+    DEFAULT: 0,
+    ALL: 1,
+    PORTRAIT: 2,
+    PORTRAIT_UP: 3,
+  },
+}));
+
+/**
  * The product defaults to Arabic on first launch. The suite asserts English
  * copy, so it pins English once per test file instead of every test having to
  * change the language.

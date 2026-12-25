@@ -2,11 +2,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import Head from 'expo-router/head';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { notesNamespace } from '@/core/domain/notes/notes';
 import { ReaderLinkError } from '@/features/quran/components/reader-link-error';
 import { parseQuranLink } from '@/features/quran/links';
 import { ReaderScreen } from '@/features/quran/reader-screen';
-import { useAuth } from '@/providers/auth-provider';
 
 /**
  * Quran tab — the reader, opened directly.
@@ -29,7 +27,6 @@ import { useAuth } from '@/providers/auth-provider';
 export default function QuranScreen() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { user } = useAuth();
   const params = useLocalSearchParams<{
     page?: string;
     surah?: string;
@@ -69,7 +66,7 @@ export default function QuranScreen() {
       <Head>
         <title>{`${t('nav.quran')} · ${t('app.name')}`}</title>
       </Head>
-      <ReaderScreen embedded notesNamespace={notesNamespace(user?.uid)} />
+      <ReaderScreen embedded />
     </>
   );
 }

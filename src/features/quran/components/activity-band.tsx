@@ -1,18 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWindowDimensions, View } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
-import Animated from 'react-native-reanimated';
 import { api, useApiQuery } from '@/api';
 import {
   isGoldenDay,
   type PracticeEntry,
 } from '@/core/domain/practice/practice';
 import { useDirection } from '@/i18n';
-import type { SwipeDirection } from '@/ui/gestures/swipe';
-import { useSwipeTransition } from '@/ui/gestures/use-swipe-transition';
 import { Icon } from '@/ui/icon';
 import { Pressable } from '@/ui/pressable';
+import { SwipePager } from '@/ui/swipe-pager';
 import { Text } from '@/ui/text';
 import { ActivityGrid } from './activity-grid';
 import {
@@ -21,7 +18,7 @@ import {
   MONTH_HISTORY,
   MONTHS_PER_PAGE,
   shiftMonthKey,
-  useSpanActivity,
+  spanActivity,
 } from './use-monthly-activity';
 
 /**
@@ -32,24 +29,23 @@ import {
  * window title (left, truncated) with the summary (right) in an `ltr` row, and
  * row 2 pairs the window length (left) with the chevron toggles (right) in an
  * `ltr` row so the order holds in both languages, and left still means older.
- * The toggles page three months at a time across a twelve-month history.
  *
- * The progress map itself accepts a physical thumb swipe: rightward moves
- * older, leftward moves newer, in both languages. The header and legend stay
- * plain; the swipe belongs to the map it changes.
+ * **The board is a physical pager.** The current window and its two neighbours
+ * are mounted, so the map follows the thumb from the first pixel — rightward
+ * drags the older window in from the left, leftward the newer one from the
+ * right, in both languages. That is the same `SwipePager` the mushaf uses; only
+ * the lane order and the content differ. Without the neighbours there is
+ * nothing to reveal, and the old "swipe, then an entrance" was the delay the
+ * board kept showing.
+ *
+ * The header (title, summary, chevrons) stays put and updates when the strip
+ * settles, because it is text, not a surface that can be dragged.
  *
  * Cells are small on purpose (28px max): a three-month quarter fits the phone
  * column, so the map itself is the swipe surface rather than a nested scroller.
  * The data is a seeded demo grid for now (see `use-monthly-activity`), overlaid
  * by any stored practice day: a completed day paints gold, a partly practised
  * one keeps a reading tint. The summary counts in-window days read.
- *
- * The band sizes to its content with the page's standard section rhythm
- * (`py-7`): a top block (overline + two-row header), the grid, and the legend
- * stacked with fixed gaps. The chevron toggles meet the 44pt floor.
- *
- * The reveal is one fade of the whole grid. There is no per-cell animation and
- * no continuous motion; reduced-motion users get the final frame immediately.
  */
 const GAP = 6;
 const CELL_MIN = 10;
@@ -64,6 +60,14 @@ const SM_GUTTER = 40;
 
 /** Pages of three months the toggles can reach, newest first. */
 const PAGE_COUNT = MONTH_HISTORY / MONTHS_PER_PAGE;
+
+/*
+ * There are only four pages in the whole history, so every window is built up
+ * front and kept. That is the board's version of the reader's page preload: a
+ * turn no longer constructs the window it reveals, it only moves the strip over
+ * a grid that already exists. The build is keyed on the data and the language,
+ * never on `index`, so a swipe cannot trigger it.
+ */
 
 export type ActivityBandGeometry = {
   /** Width the grid may occupy inside the page column. */
@@ -102,6 +106,13 @@ export function activityBandGeometry(
   return { available, cell, width };
 }
 
+type ActivityWindow = {
+  days: ReturnType<typeof spanActivity>['days'];
+  columns: number;
+  weekStart: ReturnType<typeof spanActivity>['weekStart'];
+  title: string;
+};
+
 export function ActivityBand() {
   const { t } = useTranslation();
   const { language } = useDirection();
@@ -109,70 +120,94 @@ export function ActivityBand() {
 
   const [page, setPage] = useState(0); // 0 is newest; negative is older.
   const base = useMemo(() => currentMonthKey(), []);
-  // Newest month of the window the toggles currently show.
-  const end = shiftMonthKey(base, page * MONTHS_PER_PAGE);
-  const gridWindow = useSpanActivity(end, language);
   const practice = useApiQuery(api.practice.history);
 
-  /*
-   * The demo grid supplies the reading levels; the practice row overlays the
-   * days it actually knows about. A day whose four gauges are all full paints
-   * gold; a partly practised day keeps a reading-level tint. No stored day is
-   * touched, so the seed still fills the rest of the window.
-   */
-  const days = useMemo(() => {
-    const byDay = new Map<string, PracticeEntry>(
-      (practice.data ?? []).map((entry) => [entry.day, entry]),
+  // Pager index: 0 is the newest window and grows towards older history.
+  const index = -page;
+
+  const byDay = useMemo(() => {
+    const entries = practice.data ?? [];
+
+    return new Map<string, PracticeEntry>(
+      entries.map((entry) => [entry.day, entry]),
     );
+  }, [practice.data]);
 
-    return gridWindow.days.map((day) => {
-      const entry = byDay.get(day.day);
+  /*
+   * Every window, oldest to newest, built from the same seeded span. A
+   * neighbour is the page the finger is about to reveal, so it has to exist
+   * before the gesture starts; building it at commit time would put a
+   * network-free but still visible React delay inside the drag. Building *all*
+   * four pages means the commit reveals a grid that was rendered long ago — the
+   * same guarantee the mushaf gets from its mounted neighbours.
+   */
+  const windows = useMemo(() => {
+    const built = new Map<number, ActivityWindow>();
 
-      if (!entry) return day;
+    for (let lane = 0; lane < PAGE_COUNT; lane += 1) {
+      const end = shiftMonthKey(base, -lane * MONTHS_PER_PAGE);
+      const span = spanActivity(end, language);
 
-      const golden = isGoldenDay(entry);
+      built.set(lane, {
+        days: span.days.map((day) => {
+          const entry = byDay.get(day.day);
 
-      return {
-        ...day,
-        count: entry.pages,
-        level: (golden ? 4 : entry.pages > 0 ? 1 : 0) as 0 | 1 | 2 | 3 | 4,
-        golden,
-      };
-    });
-  }, [gridWindow.days, practice.data]);
-  const { columns, weekStart } = gridWindow;
+          if (!entry) return day;
+
+          const golden = isGoldenDay(entry);
+
+          return {
+            ...day,
+            count: entry.pages,
+            level: (golden ? 4 : entry.pages > 0 ? 1 : 0) as 0 | 1 | 2 | 3 | 4,
+            golden,
+          };
+        }),
+        columns: span.columns,
+        weekStart: span.weekStart,
+        title: formatMonthRange(
+          shiftMonthKey(end, -(MONTHS_PER_PAGE - 1)),
+          end,
+          language,
+        ),
+      });
+    }
+
+    return built;
+  }, [base, byDay, language]);
+
+  const current = windows.get(index);
+  const days = current?.days ?? [];
+  const columns = current?.columns ?? 1;
+  const title = current?.title ?? '';
 
   const geometry = activityBandGeometry(width, columns);
 
-  const canOlder = page > -(PAGE_COUNT - 1);
-  const canNewer = page < 0;
-  const title = formatMonthRange(shiftMonthKey(end, -2), end, language);
+  /*
+   * A month with fourteen week columns gets smaller cells than a thirteen-column
+   * one (the grid is fitted to the same width), so the maps differ in height by
+   * a cell. The strip is given the tallest lane's height instead of its own, so
+   * a turn cannot resize the section under the legend.
+   */
+  const laneHeight = useMemo(() => {
+    let cell = CELL_MIN;
+
+    for (const window of windows.values()) {
+      cell = Math.max(cell, activityBandGeometry(width, window.columns).cell);
+    }
+
+    return Math.round(cell * 7 + (7 - 1) * GAP);
+  }, [width, windows]);
+
+  const canOlder = index < PAGE_COUNT - 1;
+  const canNewer = index > 0;
   const windowDays = days.filter((day) => !day.outside);
   const readDays = windowDays.filter((day) => day.count > 0).length;
-  // Center the grid when it fits; wider grids pin to the newest end.
-  const centered = geometry.width <= geometry.available;
 
   const turn = (delta: 1 | -1) =>
     setPage((previous) =>
       Math.min(0, Math.max(-(PAGE_COUNT - 1), previous + delta)),
     );
-
-  /*
-   * The thumb owns the physical direction: left-to-right is backward/older,
-   * right-to-left is forward/newer, in every language. The grid keeps its own
-   * horizontal scroller untouched; only the header and legend page the window.
-   */
-  const onSwipe = (direction: SwipeDirection) => {
-    if (direction === 'right' && canOlder) turn(-1);
-    if (direction === 'left' && canNewer) turn(1);
-  };
-  const swipe = useSwipeTransition({
-    onSwipe,
-    transitionKey: page,
-    enabled: canOlder || canNewer,
-    allowedDirections: { left: canNewer, right: canOlder },
-    testID: 'quran-activity-swipe',
-  });
 
   return (
     <View testID="quran-activity-band" className="w-full py-7 md:py-8">
@@ -248,18 +283,47 @@ export function ActivityBand() {
       <View
         testID="quran-activity-map"
         className="mt-4 w-full"
-        style={{ alignItems: centered ? 'center' : 'flex-start' }}
+        style={{ alignItems: 'center' }}
       >
-        <GestureDetector gesture={swipe.gesture}>
-          <Animated.View style={swipe.style}>
-            <ActivityGrid
-              days={days}
-              columns={columns}
-              cellSize={geometry.cell}
-              weekStart={weekStart}
-            />
-          </Animated.View>
-        </GestureDetector>
+        <SwipePager
+          index={index}
+          count={PAGE_COUNT}
+          // The lane is the page column, not the active grid: a month with one
+          // more week must not resize the strip under the finger.
+          width={geometry.available}
+          height={laneHeight}
+          reverse
+          enabled={canOlder || canNewer}
+          threshold={0.16}
+          testID="quran-activity-swipe"
+          onIndexChange={(next) => setPage(Math.min(0, -next))}
+          renderItem={(lane, { active }) => {
+            const window = windows.get(lane);
+
+            if (!window) return null;
+
+            const laneGeometry = activityBandGeometry(width, window.columns);
+
+            return (
+              <View
+                className="w-full items-center justify-center"
+                style={{ height: laneHeight }}
+              >
+                <ActivityGrid
+                  days={window.days}
+                  columns={window.columns}
+                  cellSize={laneGeometry.cell}
+                  weekStart={window.weekStart}
+                  testID={
+                    active
+                      ? 'quran-activity-window'
+                      : `quran-activity-window-${lane}`
+                  }
+                />
+              </View>
+            );
+          }}
+        />
       </View>
 
       <View className="mt-3 flex-row flex-wrap items-center justify-center gap-x-4 gap-y-2">

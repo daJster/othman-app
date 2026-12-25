@@ -1,5 +1,5 @@
 import type { QuranNote } from '@/core/domain/notes/notes';
-import { EMPTY_NOTES } from '@/core/domain/notes/notes';
+import { EMPTY_NOTES, EMPTY_NOTE_REACTIONS } from '@/core/domain/notes/notes';
 import type { StorageService } from '@/platform/storage';
 import { STORAGE_KEYS } from '@/platform/storage';
 import {
@@ -50,6 +50,12 @@ const NOTE: QuranNote = {
   ayah: { surah: 2, ayah: 255, absoluteNumber: 262 },
   text: 'Ayat al-Kursi',
   createdAt: 1_700_000_000_000,
+  scope: 'personal',
+  groupId: null,
+  authorId: 'uid-a',
+  authorName: 'Account A',
+  hidden: false,
+  reactions: EMPTY_NOTE_REACTIONS,
 };
 
 describe('createLocalNotesRepository', () => {
@@ -62,7 +68,9 @@ describe('createLocalNotesRepository', () => {
     // A second instance models the next launch: nothing is cached in memory.
     const afterRelaunch = createLocalNotesRepository(storage);
 
-    await expect(afterRelaunch.list('user:a')).resolves.toEqual([NOTE]);
+    await expect(
+      afterRelaunch.list('user:a', 'personal', null),
+    ).resolves.toEqual([NOTE]);
     expect(storage.value).toMatchObject({ version: 1 });
   });
 
@@ -72,8 +80,12 @@ describe('createLocalNotesRepository', () => {
     await repository.save('user:a', NOTE);
     await repository.save('user:b', { ...NOTE, id: 'n2', text: 'other' });
 
-    await expect(repository.list('user:a')).resolves.toEqual([NOTE]);
-    await expect(repository.list('guest')).resolves.toEqual([]);
+    await expect(repository.list('user:a', 'personal', null)).resolves.toEqual([
+      NOTE,
+    ]);
+    await expect(repository.list('guest', 'personal', null)).resolves.toEqual(
+      [],
+    );
   });
 
   it('does not duplicate a retried save with the same id', async () => {
@@ -82,7 +94,7 @@ describe('createLocalNotesRepository', () => {
     await repository.save('guest', NOTE);
     await repository.save('guest', { ...NOTE, text: 'edited' });
 
-    await expect(repository.list('guest')).resolves.toEqual([
+    await expect(repository.list('guest', 'personal', null)).resolves.toEqual([
       { ...NOTE, text: 'edited' },
     ]);
   });
@@ -92,7 +104,9 @@ describe('createLocalNotesRepository', () => {
       memoryStorage({ version: 99, byNamespace: { guest: [NOTE] } }),
     );
 
-    await expect(repository.list('guest')).resolves.toEqual([]);
+    await expect(repository.list('guest', 'personal', null)).resolves.toEqual(
+      [],
+    );
   });
 
   it('throws a NotesWriteError when the storage write is rejected', async () => {
@@ -109,10 +123,56 @@ describe('createLocalNotesRepository', () => {
     const repository = createLocalNotesRepository(memoryStorage());
     await repository.save('guest', NOTE);
 
-    const [listed] = await repository.list('guest');
+    const [listed] = await repository.list('guest', 'personal', null);
     listed.text = 'mutated';
 
-    await expect(repository.list('guest')).resolves.toEqual([NOTE]);
+    await expect(repository.list('guest', 'personal', null)).resolves.toEqual([
+      NOTE,
+    ]);
+  });
+
+  it('sets, replaces and clears a guest reaction with mine and count', async () => {
+    const repository = createLocalNotesRepository(memoryStorage());
+    await repository.save('guest', NOTE);
+
+    const heart = await repository.react('guest', 'n1', 'heart');
+    expect(heart.reactions).toEqual({
+      heart: { count: 1, mine: true },
+      benefit: { count: 0, mine: false },
+      ameen: { count: 0, mine: false },
+    });
+
+    const repeated = await repository.react('guest', 'n1', 'heart');
+    expect(repeated.reactions.heart).toEqual({ count: 1, mine: true });
+
+    const replaced = await repository.react('guest', 'n1', 'benefit');
+    expect(replaced.reactions).toEqual({
+      heart: { count: 0, mine: false },
+      benefit: { count: 1, mine: true },
+      ameen: { count: 0, mine: false },
+    });
+
+    const cleared = await repository.react('guest', 'n1', null);
+    expect(cleared.reactions).toEqual(EMPTY_NOTE_REACTIONS);
+
+    const [listed] = await repository.list('guest', 'personal', null);
+    expect(listed.reactions).toEqual(EMPTY_NOTE_REACTIONS);
+  });
+
+  it('rejects a reaction on a missing note or a failed storage write', async () => {
+    const storage = memoryStorage();
+    const repository = createLocalNotesRepository(storage);
+
+    await expect(
+      repository.react('guest', 'missing', 'heart'),
+    ).rejects.toBeInstanceOf(NotesWriteError);
+
+    await repository.save('guest', NOTE);
+    storage.failWrites = true;
+
+    await expect(
+      repository.react('guest', 'n1', 'heart'),
+    ).rejects.toBeInstanceOf(NotesWriteError);
   });
 });
 
@@ -122,7 +182,9 @@ describe('createNotesService', () => {
     const service = createNotesService(repository);
 
     await expect(service.save('guest', NOTE)).resolves.toEqual(NOTE);
-    await expect(service.list('guest')).resolves.toEqual([NOTE]);
+    await expect(service.list('guest', 'personal', null)).resolves.toEqual([
+      NOTE,
+    ]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { AccountData, AuthResult, AuthUser } from '@/core/types';
+import type { AccountData, AuthResult, AuthUser, Group } from '@/core/types';
 import type { AsyncPresentResult } from '@/features/query/async-state';
 
 /**
@@ -21,6 +21,8 @@ export type AuthContextValue = {
   readonly status: AuthStatus;
   readonly sessionError: Error | null;
   readonly account: AsyncPresentResult<AccountData>;
+  /** The reader's groups, when the backend has any for them. */
+  readonly groups: Group[];
   readonly signInWithEmail: (
     email: string,
     password: string,

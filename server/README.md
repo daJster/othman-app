@@ -133,34 +133,65 @@ superadmin cannot be demoted or deleted.
 `status` is derived on read from the day, clock and duration; it is never
 stored.
 
-The two list reads are **scoped by the caller** when a token is present: an
-ordinary user only receives meetings they have an attendee row for, in both the
-day page and the calendar range. Admins receive the full calendar because they
-manage it, and an anonymous read keeps the public list for the sign-in/landing
-surface. Filtering happens in SQL before pagination, so `total` matches the
-reader's scope.
+The two list reads are **scoped by the caller** when a token is present: a reader
+receives the meetings of _every_ group they belong to (the organization switcher
+scopes shared notes only), and a reader without a group receives only meetings
+they have an attendee row for, in both the day page and the calendar range. A
+superadmin may read across groups (and pass `?groupId=` to narrow), because they
+manage them; an anonymous read keeps the public list for the sign-in/landing
+surface. A `?groupId=` outside the caller's memberships is `403`. Filtering
+happens in SQL before pagination, so `total` matches the reader's scope. Every
+meeting carries `groupId` and the joined `groupName`/`groupNameAr` so a surface
+can label it without a second read.
+
+`POST`/`PATCH` accept `groupId`: a superadmin may target any group, everyone else
+only one of their own (`403` otherwise, `404` for an unknown group).
+
+### Groups
+
+| Method | Path              | Auth | Notes                       |
+| ------ | ----------------- | ---- | --------------------------- |
+| `GET`  | `/v1/groups/mine` | ✓    | `{ groups }`, empty if none |
+
+A group is a ḥalaqah (`halqa`) or an association (`association`). A user may
+belong to several groups; membership is keyed by `(user_id, group_id)` with a
+role of `leader` or `member` _per group_. The response is the caller's
+memberships, each flattened as
+`{ id, name, nameAr, kind, description, descriptionAr, role, memberCount }`.
 
 ### Qur'an
 
-| Method   | Path                              | Auth | Notes                     |
-| -------- | --------------------------------- | ---- | ------------------------- |
-| `GET`    | `/v1/quran/catalog`               | —    | 114 surahs + editions     |
-| `GET`    | `/v1/quran/surahs/:number`        | —    | metadata + mock ayah text |
-| `GET`    | `/v1/quran/ayahs/:absoluteNumber` | —    | 1–6236                    |
-| `GET`    | `/v1/quran/progress`              | ✓    | rows for the caller       |
-| `PUT`    | `/v1/quran/progress/:surahNumber` | ✓    | upsert                    |
-| `DELETE` | `/v1/quran/progress/:surahNumber` | ✓    |                           |
-| `GET`    | `/v1/quran/bookmarks`             | ✓    |                           |
-| `POST`   | `/v1/quran/bookmarks`             | ✓    | idempotent id             |
-| `PATCH`  | `/v1/quran/bookmarks/:id`         | ✓    |                           |
-| `DELETE` | `/v1/quran/bookmarks/:id`         | ✓    |                           |
-| `GET`    | `/v1/quran/notes?absoluteNumber=` | ✓    |                           |
-| `POST`   | `/v1/quran/notes`                 | ✓    | idempotent id, safe retry |
-| `PATCH`  | `/v1/quran/notes/:id`             | ✓    |                           |
-| `DELETE` | `/v1/quran/notes/:id`             | ✓    |                           |
+| Method   | Path                                              | Auth | Notes                                       |
+| -------- | ------------------------------------------------- | ---- | ------------------------------------------- |
+| `GET`    | `/v1/quran/catalog`                               | —    | 114 surahs + editions                       |
+| `GET`    | `/v1/quran/surahs/:number`                        | —    | metadata + mock ayah text                   |
+| `GET`    | `/v1/quran/ayahs/:absoluteNumber`                 | —    | 1–6236                                      |
+| `GET`    | `/v1/quran/progress`                              | ✓    | rows for the caller                         |
+| `PUT`    | `/v1/quran/progress/:surahNumber`                 | ✓    | upsert                                      |
+| `DELETE` | `/v1/quran/progress/:surahNumber`                 | ✓    |                                             |
+| `GET`    | `/v1/quran/bookmarks`                             | ✓    |                                             |
+| `POST`   | `/v1/quran/bookmarks`                             | ✓    | idempotent id                               |
+| `PATCH`  | `/v1/quran/bookmarks/:id`                         | ✓    |                                             |
+| `DELETE` | `/v1/quran/bookmarks/:id`                         | ✓    |                                             |
+| `GET`    | `/v1/quran/notes?absoluteNumber=&scope=&groupId=` | ✓    | `scope` is `personal` (default) or `shared` |
+| `POST`   | `/v1/quran/notes`                                 | ✓    | idempotent id, safe retry                   |
+| `PATCH`  | `/v1/quran/notes/:id`                             | ✓    |                                             |
+| `DELETE` | `/v1/quran/notes/:id`                             | ✓    |                                             |
 
 Every per-user query is scoped by `user_id` in SQL, so one account cannot read
-another's rows even if a handler forgot a filter.
+another's rows even if a handler forgot a filter. Notes add a second axis:
+`scope=personal` filters by author, while `scope=shared` filters by an
+organization the **session** is a member of and joins the author’s display name.
+
+- Shared reads/writes name the organization (`groupId`). With exactly one
+  membership the name may be omitted; with several it is required (`400`); with
+  none the answer is `412`. A group outside the caller's memberships is `403`,
+  an unknown one is `404`.
+- `hidden` is the leader's moderation flag. Members never receive a hidden note;
+  a leader receives it (flagged) so they can restore it.
+- The author owns the text: `PATCH { text }` and `DELETE` are author-only.
+  `PATCH { hidden }` is leader-only and shared-note-only. A leader cannot rewrite
+  another member's text.
 
 ### System / events
 

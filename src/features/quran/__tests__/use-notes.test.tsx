@@ -2,6 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import type { NoteAyah, QuranNote } from '@/core/domain/notes/notes';
+import {
+  EMPTY_NOTE_REACTIONS,
+  withNoteReaction,
+} from '@/core/domain/notes/notes';
 import { useAyahNotes } from '../use-notes';
 import { notesService } from '@/services/notes';
 import { queryKeys } from '@/services/query';
@@ -20,12 +24,20 @@ jest.mock('@/services/notes', () => ({
   notesService: {
     list: jest.fn(),
     save: jest.fn(),
+    update: jest.fn(),
+    remove: jest.fn(),
+    setHidden: jest.fn(),
+    react: jest.fn(),
   },
 }));
 
 const service = notesService as unknown as {
   list: jest.Mock;
   save: jest.Mock;
+  update: jest.Mock;
+  remove: jest.Mock;
+  setHidden: jest.Mock;
+  react: jest.Mock;
 };
 
 const AYAH: NoteAyah = { surah: 1, ayah: 1, absoluteNumber: 1 };
@@ -36,6 +48,12 @@ const NOTE: QuranNote = {
   ayah: AYAH,
   text: 'first',
   createdAt: 1_700_000_000_000,
+  scope: 'personal',
+  groupId: null,
+  authorId: null,
+  authorName: null,
+  hidden: false,
+  reactions: EMPTY_NOTE_REACTIONS,
 };
 
 function makeClient(): QueryClient {
@@ -68,6 +86,47 @@ beforeEach(() => {
 
     return note;
   });
+  service.update.mockImplementation(
+    async (_namespace: string, id: string, text: string) => {
+      const current = stored.find((row) => row.id === id) ?? NOTE;
+      const next = { ...current, id, text };
+
+      stored = stored.map((row) => (row.id === id ? next : row));
+
+      return next;
+    },
+  );
+  service.remove.mockImplementation(async (_namespace: string, id: string) => {
+    stored = stored.filter((row) => row.id !== id);
+  });
+  service.setHidden.mockImplementation(
+    async (_namespace: string, id: string, hidden: boolean) => {
+      const current = stored.find((row) => row.id === id) ?? NOTE;
+      const next = { ...current, id, hidden };
+
+      stored = stored.map((row) => (row.id === id ? next : row));
+
+      return next;
+    },
+  );
+  service.react.mockImplementation(
+    async (
+      _namespace: string,
+      id: string,
+      reaction: 'heart' | 'benefit' | 'ameen' | null,
+    ) => {
+      const current = stored.find((row) => row.id === id) ?? NOTE;
+      const next = {
+        ...current,
+        id,
+        reactions: withNoteReaction(current.reactions, reaction),
+      };
+
+      stored = stored.map((row) => (row.id === id ? next : row));
+
+      return next;
+    },
+  );
 });
 
 afterEach(() => {
@@ -91,6 +150,8 @@ describe('useAyahNotes', () => {
     expect(result.current.state.data).toEqual([NOTE]);
     expect(service.list).toHaveBeenCalledWith(
       'guest',
+      'personal',
+      null,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
@@ -101,6 +162,48 @@ describe('useAyahNotes', () => {
     });
 
     await waitFor(() => expect(result.current.state.status).toBe('empty'));
+  });
+
+  it('orders notes newest first and lazily reveals older pages', async () => {
+    const rows = [1, 2, 3, 4].map((index) => ({
+      ...NOTE,
+      id: `n${index}`,
+      text: `note ${index}`,
+      createdAt: 1_700_000_000_000 + index * 1_000,
+    }));
+    service.list.mockResolvedValue(rows);
+
+    const { result } = await renderHook(() => useAyahNotes('guest', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    if (result.current.state.status !== 'ready') throw new Error('unreachable');
+
+    expect(result.current.state.data.map((note) => note.id)).toEqual([
+      'n4',
+      'n3',
+      'n2',
+    ]);
+    expect(result.current.hasOlder).toBe(true);
+    expect(result.current.isLoadingOlder).toBe(false);
+
+    await act(async () => {
+      result.current.loadOlder();
+    });
+
+    expect(result.current.isLoadingOlder).toBe(true);
+    await waitFor(() => expect(result.current.isLoadingOlder).toBe(false), {
+      timeout: 1_500,
+    });
+    if (result.current.state.status !== 'ready') throw new Error('unreachable');
+    expect(result.current.state.data.map((note) => note.id)).toEqual([
+      'n4',
+      'n3',
+      'n2',
+      'n1',
+    ]);
+    expect(result.current.hasOlder).toBe(false);
   });
 
   it('keeps each namespace in its own cache entry', async () => {
@@ -118,14 +221,20 @@ describe('useAyahNotes', () => {
     expect(service.list).toHaveBeenCalledTimes(2);
     expect(service.list).toHaveBeenLastCalledWith(
       'user:b',
+      'personal',
+      null,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(client.getQueryData(queryKeys.notes.byAyah('user:a', 1))).toEqual(
-      [],
-    );
-    expect(client.getQueryData(queryKeys.notes.byAyah('user:b', 1))).toEqual([
-      { ...NOTE, id: 'b1', text: 'b note' },
-    ]);
+    expect(
+      client.getQueryData(
+        queryKeys.notes.byAyah('user:a', 'personal', null, 1),
+      ),
+    ).toEqual([]);
+    expect(
+      client.getQueryData(
+        queryKeys.notes.byAyah('user:b', 'personal', null, 1),
+      ),
+    ).toEqual([{ ...NOTE, id: 'b1', text: 'b note' }]);
   });
 
   it('shows an optimistic note before the write resolves', async () => {
@@ -165,7 +274,7 @@ describe('useAyahNotes', () => {
       await write;
     });
 
-    await waitFor(() => expect(result.current.isAdding).toBe(false));
+    await waitFor(() => expect(result.current.isSaving).toBe(false));
     expect(service.save).toHaveBeenCalledWith(
       'guest',
       expect.objectContaining({ text: 'memorize' }),
@@ -226,7 +335,7 @@ describe('useAyahNotes', () => {
     await waitFor(() => expect(result.current.state.status).toBe('empty'));
 
     const optimistic = client.getQueryData<QuranNote[]>(
-      queryKeys.notes.byAyah('user:a', 1),
+      queryKeys.notes.byAyah('user:a', 'personal', null, 1),
     );
 
     expect(optimistic).toHaveLength(1);
@@ -238,9 +347,11 @@ describe('useAyahNotes', () => {
 
     // The other account's list never inherits the first account's note.
     expect(result.current.state.status).toBe('empty');
-    expect(client.getQueryData(queryKeys.notes.byAyah('user:b', 1))).toEqual(
-      [],
-    );
+    expect(
+      client.getQueryData(
+        queryKeys.notes.byAyah('user:b', 'personal', null, 1),
+      ),
+    ).toEqual([]);
   });
 
   it('does not carry a failed note identity to a different ayah', async () => {
@@ -271,5 +382,254 @@ describe('useAyahNotes', () => {
     expect(notes[0].ayah).toEqual(AYAH);
     expect(notes[1].ayah).toEqual(OTHER_AYAH);
     expect(notes[1].id).not.toBe(notes[0].id);
+  });
+
+  it('keeps shared lists apart by organization', async () => {
+    const wrapper = makeWrapper(client);
+    service.list.mockResolvedValueOnce([]);
+
+    const halqa = await renderHook(
+      () => useAyahNotes('user:a', AYAH, 'shared', 'halqa-othman', null),
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(halqa.result.current.state.status).toBe('empty'),
+    );
+
+    service.list.mockResolvedValue([
+      { ...NOTE, id: 'tajweed-1', scope: 'shared', groupId: 'jamiyat-tajweed' },
+    ]);
+    const tajweed = await renderHook(
+      () => useAyahNotes('user:a', AYAH, 'shared', 'jamiyat-tajweed', null),
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(tajweed.result.current.state.status).toBe('ready'),
+    );
+
+    expect(service.list).toHaveBeenLastCalledWith(
+      'user:a',
+      'shared',
+      'jamiyat-tajweed',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(
+      client.getQueryData(
+        queryKeys.notes.byAyah('user:a', 'shared', 'halqa-othman', 1),
+      ),
+    ).toEqual([]);
+    expect(
+      client.getQueryData(
+        queryKeys.notes.byAyah('user:a', 'shared', 'jamiyat-tajweed', 1),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('edits a note optimistically and reconciles to the stored text', async () => {
+    stored = [NOTE];
+
+    let resolveUpdate: (note: QuranNote) => void = () => undefined;
+    const gate = new Promise<QuranNote>((resolve) => {
+      resolveUpdate = resolve;
+    });
+    service.update.mockReturnValueOnce(gate);
+
+    const { result } = await renderHook(() => useAyahNotes('guest', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    let write: Promise<QuranNote> | null = null;
+    await act(async () => {
+      write = result.current.update('n1', 'edited');
+    });
+
+    await waitFor(() => {
+      if (result.current.state.status !== 'ready') {
+        throw new Error('unreachable');
+      }
+      expect(result.current.state.data[0].text).toBe('edited');
+    });
+
+    await act(async () => {
+      stored = [{ ...NOTE, text: 'edited' }];
+      resolveUpdate({ ...NOTE, text: 'edited' });
+      await write;
+    });
+
+    expect(service.update).toHaveBeenCalledWith('guest', 'n1', 'edited');
+    if (result.current.state.status !== 'ready') throw new Error('unreachable');
+    expect(result.current.state.data[0].text).toBe('edited');
+  });
+
+  it('rolls back a rejected edit', async () => {
+    stored = [NOTE];
+    service.update.mockRejectedValueOnce(new Error('no permission'));
+
+    const { result } = await renderHook(() => useAyahNotes('guest', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    await act(async () => {
+      await expect(result.current.update('n1', 'edited')).rejects.toThrow(
+        'no permission',
+      );
+    });
+
+    if (result.current.state.status !== 'ready') throw new Error('unreachable');
+    expect(result.current.state.data[0].text).toBe('first');
+    await waitFor(() => expect(result.current.addError).toBeInstanceOf(Error));
+  });
+
+  it('removes a note optimistically and rolls the row back on failure', async () => {
+    stored = [NOTE];
+    const remove = service.remove as jest.Mock;
+
+    let rejectRemove: (error: Error) => void = () => undefined;
+    const gate = new Promise<void>((_resolve, reject) => {
+      rejectRemove = reject;
+    });
+    remove.mockReturnValueOnce(gate);
+
+    const { result } = await renderHook(() => useAyahNotes('guest', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    let write!: Promise<void>;
+    await act(async () => {
+      write = result.current.remove('n1');
+    });
+
+    // The optimistic row is gone before the server answers.
+    await waitFor(() => expect(result.current.state.status).toBe('empty'));
+
+    await act(async () => {
+      rejectRemove(new Error('no permission'));
+      await write.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    expect(service.remove).toHaveBeenCalledWith('guest', 'n1');
+  });
+
+  it('sets, replaces and clears a reaction optimistically', async () => {
+    stored = [NOTE];
+
+    let resolveReact: (note: QuranNote) => void = () => undefined;
+    const gate = new Promise<QuranNote>((resolve) => {
+      resolveReact = resolve;
+    });
+    service.react.mockReturnValueOnce(gate);
+
+    const { result } = await renderHook(() => useAyahNotes('guest', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    let write: Promise<QuranNote> | null = null;
+    await act(async () => {
+      write = result.current.react('n1', 'heart');
+    });
+
+    await waitFor(() => {
+      if (result.current.state.status !== 'ready') {
+        throw new Error('unreachable');
+      }
+      expect(result.current.state.data[0].reactions.heart).toEqual({
+        count: 1,
+        mine: true,
+      });
+    });
+
+    await act(async () => {
+      stored = [
+        {
+          ...NOTE,
+          reactions: withNoteReaction(EMPTY_NOTE_REACTIONS, 'heart'),
+        },
+      ];
+      resolveReact(stored[0]);
+      await write;
+    });
+
+    expect(service.react).toHaveBeenCalledWith('guest', 'n1', 'heart');
+    await waitFor(() => {
+      if (result.current.state.status !== 'ready') {
+        throw new Error('unreachable');
+      }
+      expect(result.current.state.data[0].reactions.heart).toEqual({
+        count: 1,
+        mine: true,
+      });
+    });
+
+    let replaced!: QuranNote;
+    await act(async () => {
+      replaced = await result.current.react('n1', 'benefit');
+    });
+    expect(service.react).toHaveBeenLastCalledWith('guest', 'n1', 'benefit');
+    expect(replaced.reactions).toEqual({
+      heart: { count: 0, mine: false },
+      benefit: { count: 1, mine: true },
+      ameen: { count: 0, mine: false },
+    });
+
+    let cleared!: QuranNote;
+    await act(async () => {
+      cleared = await result.current.react('n1', null);
+    });
+    expect(service.react).toHaveBeenLastCalledWith('guest', 'n1', null);
+    expect(cleared.reactions).toEqual(EMPTY_NOTE_REACTIONS);
+  });
+
+  it('rolls back a rejected reaction', async () => {
+    const heart = {
+      ...NOTE,
+      reactions: withNoteReaction(EMPTY_NOTE_REACTIONS, 'heart'),
+    };
+    stored = [heart];
+    service.react.mockRejectedValueOnce(new Error('not allowed'));
+
+    const { result } = await renderHook(() => useAyahNotes('user:a', AYAH), {
+      wrapper: makeWrapper(client),
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    await act(async () => {
+      await expect(result.current.react('n1', 'ameen')).rejects.toThrow(
+        'not allowed',
+      );
+    });
+
+    await waitFor(() => {
+      if (result.current.state.status !== 'ready') {
+        throw new Error('unreachable');
+      }
+      expect(result.current.state.data[0].reactions).toEqual(heart.reactions);
+      expect(result.current.addError).toBeInstanceOf(Error);
+    });
+  });
+
+  it('toggles the hidden flag optimistically and rolls it back on failure', async () => {
+    stored = [{ ...NOTE, scope: 'shared', groupId: 'halqa-othman' }];
+    service.setHidden.mockRejectedValueOnce(new Error('not a leader'));
+
+    const { result } = await renderHook(
+      () => useAyahNotes('user:a', AYAH, 'shared', 'halqa-othman', null),
+      { wrapper: makeWrapper(client) },
+    );
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    await act(async () => {
+      await expect(result.current.setHidden('n1', true)).rejects.toThrow(
+        'not a leader',
+      );
+    });
+
+    if (result.current.state.status !== 'ready') throw new Error('unreachable');
+    expect(result.current.state.data[0].hidden).toBe(false);
+    expect(service.setHidden).toHaveBeenCalledWith('user:a', 'n1', true);
   });
 });

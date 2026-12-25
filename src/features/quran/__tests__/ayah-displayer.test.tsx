@@ -85,4 +85,32 @@ describe('AyahDisplayer', () => {
       String(screen.getByTestId('ayah-content').props.className),
     ).toContain('max-w-2xl');
   });
+
+  it('renders the ayah-end medallion and number by default', async () => {
+    await render(<AyahDisplayer blocks={BLOCKS} ayahNumber={255} />);
+
+    expect(
+      screen.getByTestId('ayah-medallion', { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('255', { includeHiddenElements: true }),
+    ).toBeTruthy();
+  });
+
+  it('hides the medallion and number when asked, keeping the blocks', async () => {
+    await render(
+      <AyahDisplayer blocks={BLOCKS} ayahNumber={255} showMedallion={false} />,
+    );
+
+    expect(
+      screen.queryByTestId('ayah-medallion', {
+        includeHiddenElements: true,
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByText('255', { includeHiddenElements: true }),
+    ).toBeNull();
+    expect(screen.getByText(TRANSLATION)).toBeTruthy();
+    expect(screen.getByText('Translation')).toBeTruthy();
+  });
 });

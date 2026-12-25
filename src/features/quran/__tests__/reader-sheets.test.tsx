@@ -39,6 +39,14 @@ jest.mock('../components/tafsir-panel', () => ({
   },
 }));
 
+jest.mock('../components/notes-panel', () => ({
+  NotesPanel: () => {
+    const { Text } = require('react-native');
+
+    return <Text testID="notes-panel-stub">Notes panel</Text>;
+  },
+}));
+
 const SURAHS: Record<string, SurahMetadata> = {
   '2': {
     number: 2,
@@ -204,37 +212,28 @@ describe('EditionPickerSheet', () => {
 });
 
 describe('ReaderMenuSheet', () => {
-  it('offers every reader destination', async () => {
+  it('offers the destinations that belong to the reader as a whole', async () => {
     const onSelect = jest.fn();
 
     await render(
-      <ReaderMenuSheet
-        isPresented
-        hasSelection
-        onDismiss={jest.fn()}
-        onSelect={onSelect}
-      />,
+      <ReaderMenuSheet isPresented onDismiss={jest.fn()} onSelect={onSelect} />,
     );
 
-    await fireEvent.press(screen.getByTestId('reader-menu-read'));
-    await fireEvent.press(screen.getByTestId('reader-menu-notes'));
-    await fireEvent.press(screen.getByTestId('reader-menu-audio'));
+    await fireEvent.press(screen.getByTestId('reader-menu-surah'));
+    await fireEvent.press(screen.getByTestId('reader-menu-edition'));
+    await fireEvent.press(screen.getByTestId('reader-menu-records'));
     await fireEvent.press(screen.getByTestId('reader-menu-share'));
 
-    expect(onSelect).toHaveBeenNthCalledWith(1, 'read');
-    expect(onSelect).toHaveBeenNthCalledWith(2, 'notes');
-    expect(onSelect).toHaveBeenNthCalledWith(3, 'audio');
+    expect(onSelect).toHaveBeenNthCalledWith(1, 'surah');
+    expect(onSelect).toHaveBeenNthCalledWith(2, 'edition');
+    expect(onSelect).toHaveBeenNthCalledWith(3, 'records');
     expect(onSelect).toHaveBeenNthCalledWith(4, 'share');
-    expect(screen.getByTestId('reader-menu-tafsir')).toBeTruthy();
-    expect(screen.getByTestId('reader-menu-surah')).toBeTruthy();
-    expect(screen.getByTestId('reader-menu-edition')).toBeTruthy();
   });
 
-  it('hides ayah-only destinations when nothing is selected', async () => {
+  it('leaves selected-ayah actions to the bubble', async () => {
     await render(
       <ReaderMenuSheet
         isPresented
-        hasSelection={false}
         onDismiss={jest.fn()}
         onSelect={jest.fn()}
       />,
@@ -243,44 +242,22 @@ describe('ReaderMenuSheet', () => {
     for (const id of ['read', 'tafsir', 'notes', 'audio']) {
       expect(screen.queryByTestId(`reader-menu-${id}`)).toBeNull();
     }
-    expect(screen.getByTestId('reader-menu-surah')).toBeTruthy();
-    expect(screen.getByTestId('reader-menu-edition')).toBeTruthy();
-    expect(screen.getByTestId('reader-menu-share')).toBeTruthy();
   });
 });
 
 describe('AyahPanelSheet', () => {
-  const pending = { state: { status: 'pending' as const }, isFetching: false };
-  const content = {
-    absoluteNumber: 262,
-    text: 'اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ',
-    numberInSurah: 255,
-    juz: 3,
-    manzil: 1,
-    page: 42,
-    ruku: 5,
-    hizbQuarter: 18,
-    sajda: false,
-  };
-  const ready = {
-    state: { status: 'ready' as const, data: content },
-    isFetching: false,
-  };
-
   it('asks for a selection when no ayah is selected', async () => {
     await render(
       <AyahPanelSheet
-        panel="read"
+        panel="tafsir"
         surah={null}
         surahName={null}
         ayahKey={null}
-        content={pending}
         onDismiss={jest.fn()}
       />,
     );
 
     expect(screen.getByTestId('ayah-panel-empty')).toBeTruthy();
-    expect(screen.queryByTestId('ayah-panel-pending')).toBeNull();
   });
 
   it('mounts the content panel with the selected canonical ayah', async () => {
@@ -290,70 +267,31 @@ describe('AyahPanelSheet', () => {
         surah={2}
         surahName="Al-Baqarah"
         ayahKey="255"
-        content={ready}
         ayah={{ surah: 2, ayah: 255, absoluteNumber: 262 }}
         onDismiss={jest.fn()}
       />,
     );
 
     expect(screen.getByText('Tafsir')).toBeTruthy();
+    expect(screen.getByTestId('ayah-panel-close')).toBeTruthy();
     expect(screen.getByTestId('ayah-panel-identity').props.children).toContain(
       'Al-Baqarah',
     );
     expect(screen.getByTestId('tafsir-panel-stub').props.children).toBe('262');
-    expect(screen.queryByTestId('ayah-content')).toBeNull();
   });
 
-  it('renders the selected ayah text in the Read panel', async () => {
+  it('keeps tafsir as a sheet panel', async () => {
     await render(
       <AyahPanelSheet
-        panel="read"
+        panel="tafsir"
         surah={2}
         surahName="Al-Baqarah"
         ayahKey="255"
-        content={ready}
+        ayah={{ surah: 2, ayah: 255, absoluteNumber: 262 }}
         onDismiss={jest.fn()}
       />,
     );
 
-    expect(screen.getByTestId('ayah-panel-content')).toBeTruthy();
-    expect(screen.getByTestId('ayah-block:quran').props.children).toContain(
-      content.text,
-    );
-  });
-
-  it('shows loading and a retryable failure instead of empty text', async () => {
-    const view = await render(
-      <AyahPanelSheet
-        panel="read"
-        surah={2}
-        surahName="Al-Baqarah"
-        ayahKey="255"
-        content={pending}
-        onDismiss={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId('ayah-panel-loading')).toBeTruthy();
-
-    const retry = jest.fn();
-    await view.rerender(
-      <AyahPanelSheet
-        panel="read"
-        surah={2}
-        surahName="Al-Baqarah"
-        ayahKey="255"
-        content={{
-          state: { status: 'error', error: new Error('offline'), retry },
-          isFetching: false,
-        }}
-        onDismiss={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByText('Something went wrong')).toBeTruthy();
-    await fireEvent.press(screen.getByText('Try again'));
-
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('tafsir-panel-stub')).toBeTruthy();
   });
 });

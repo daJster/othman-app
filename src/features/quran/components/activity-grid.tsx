@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
+import { View } from 'react-native';
 import ContributionGraph from '@/components/catalogs/contribution-graph.native';
 import { useDirection } from '@/i18n';
 import { formatDayLabel, type SpanActivity } from './use-monthly-activity';
-
 /**
  * The reading-activity board, as a native week grid.
  *
@@ -40,13 +40,21 @@ export type ActivityGridProps = {
   cellSize: number;
   /** First day of the week column, Sunday = 0. */
   weekStart?: SpanActivity['weekStart'];
+  /** Only the active window in the band carries `quran-activity-window`. */
+  testID?: string;
 };
 
-export function ActivityGrid({
+/**
+ * Memoised so a page turn — or any Home re-render — cannot rebuild a grid that
+ * did not change. The band keeps every window mounted; this is what makes
+ * "mounted" mean "already rendered" instead of "re-rendered every time".
+ */
+export const ActivityGrid = memo(function ActivityGrid({
   days,
   columns,
   cellSize,
   weekStart = 1,
+  testID,
 }: ActivityGridProps) {
   const { language } = useDirection();
 
@@ -60,13 +68,15 @@ export function ActivityGrid({
   );
 
   return (
-    <ContributionGraph
-      weeks={weeks}
-      columns={columns}
-      cellSize={cellSize}
-      weekStart={weekStart}
-      gap={6}
-      radiusClass="rounded-[6px]"
-    />
+    <View testID={testID}>
+      <ContributionGraph
+        weeks={weeks}
+        columns={columns}
+        cellSize={cellSize}
+        weekStart={weekStart}
+        gap={6}
+        radiusClass="rounded-[6px]"
+      />
+    </View>
   );
-}
+});

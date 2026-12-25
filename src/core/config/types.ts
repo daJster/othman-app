@@ -74,10 +74,18 @@ export const ICON_NAMES = [
   'search',
   'layers',
   'pencil',
+  'headphones',
+  'book-open-text',
+  'notebook-pen',
+  'copy',
   // Audio.
   'volume',
   'play',
   'pause',
+  // Notes and reactions.
+  'heart',
+  'lightbulb',
+  'hand-heart',
   // Auth and password surfaces.
   'close',
   'eye',
@@ -90,7 +98,7 @@ export type IconName = (typeof ICON_NAMES)[number];
 export type IconRegistry<Component> = Readonly<Record<IconName, Component>>;
 
 /** Semantic colour intent. The literal classes live in `tokens.ts`. */
-export type StatusTone = 'positive' | 'info' | 'neutral';
+export type StatusTone = 'positive' | 'info' | 'warning' | 'neutral';
 
 /**
  * Translation keys for the meeting statuses.

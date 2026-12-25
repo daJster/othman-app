@@ -1,4 +1,5 @@
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import {
   useCallback,
   useEffect,
@@ -24,16 +25,20 @@ import {
 import { resolveEditionKey } from '@/core/domain/quran/editions';
 import type { EditionBboxes, QuranEdition, SurahMetadata } from '@/core/types';
 import { useDirection } from '@/i18n';
+import { useOptionalThemeMode } from '@/providers/theme-provider';
 import { EmptyState, ErrorState } from '@/ui/states';
 import { ScreenView } from '@/ui/screen';
 import { resolveSelectedAyah } from './ayah-content';
+import {
+  AyahActionsBubble,
+  type AyahAction,
+} from './components/ayah-actions-bubble';
 import {
   AyahPanelSheet,
   type ReaderPanel,
 } from './components/ayah-panel-sheet';
 import { AudioSheet } from './components/audio-sheet';
 import { EditionPickerSheet } from './components/edition-picker-sheet';
-import { MushafPage } from './components/mushaf-page';
 import { PageTurn } from './components/page-turn';
 import { ReaderFooter } from './components/reader-footer';
 import { ReaderHeader } from './components/reader-header';
@@ -49,7 +54,6 @@ import {
   useReaderActions,
   useReaderAyahKey,
   useReaderBboxes,
-  useReaderDirection,
   useReaderEdition,
   useReaderEditionKey,
   useReaderPage,
@@ -59,14 +63,13 @@ import {
   useReaderSurah,
   useRestoreReader,
 } from './store/use-reader';
-import { useAyahContent } from './use-ayah-content';
 import { useAyahAudio } from './use-ayah-audio';
 import { useAudioPrefetch } from './use-audio-prefetch';
 import { useEditionBboxes } from './use-edition-bboxes';
+import { useBootGate } from './use-boot-gate';
 import { usePagePrefetch } from './use-page-prefetch';
 import { usePageTurn } from './use-page-turn';
 import { useQuranCatalog } from './use-quran-catalog';
-import type { PageTurnSwipe } from './swipe';
 
 /**
  * The mushaf reader.
@@ -89,10 +92,12 @@ import type { PageTurnSwipe } from './swipe';
  * only after the edition is attached — `goToPage` clamps it into the edition, so
  * `/reader/9999` lands on the last page instead of a blank scan.
  *
- * Chrome (P5.4) is a column, not an overlay: header, page, footer. That is what
- * guarantees it never covers Quran text at any size, and it means the scan is
- * re-fitted by `MushafPage` when the chrome hides. The header stays mounted
- * through loading and failure so the exit action is always reachable.
+ * Chrome (P5.4) is a column, not an overlay: header, page, and — on the web
+ * only — a footer. The header stays mounted and visible at all times, including
+ * through loading and failure, so the exit action is always reachable. On a
+ * phone the page turn is the gesture itself, so the prev/next controls and the
+ * page counter would only shrink the scan; web keeps the footer because a mouse
+ * has no thumb swipe. The browser's arrows are the pagination control.
  *
  * Edition selection is *requested* here and applied in `ReaderBody` only once
  * that edition's bbox tables exist. A request that is superseded before its
@@ -103,11 +108,6 @@ export type ReaderScreenProps = {
   initialPage?: number | null;
   initialSurah?: number | null;
   initialAyah?: number | null;
-  /**
-   * Local-notes scope (`user:<uid>` or `guest`). The route passes the signed-in
-   * account; the default keeps tests and any embedded reader on guest notes.
-   */
-  notesNamespace?: string;
   /**
    * Render the reader as a tab's own screen rather than the modal route.
    *
@@ -131,7 +131,6 @@ export function ReaderScreen({
   initialPage = null,
   initialSurah = null,
   initialAyah = null,
-  notesNamespace = 'guest',
   embedded = false,
 }: ReaderScreenProps) {
   const { t } = useTranslation();
@@ -154,13 +153,16 @@ export function ReaderScreen({
   const surahNumber = useReaderSurah();
   const ayahKey = useReaderAyahKey();
 
-  const { goToAyah, goToPage, goToSurah } = useReaderActions();
+  const { clearSelection, goToAyah, goToPage, goToSurah } = useReaderActions();
   const { turnForward, turnBackward } = usePageTurn();
 
   const [requestedEditionKey, setRequestedEditionKey] = useState<string | null>(
     null,
   );
-  const [chromeVisible, setChromeVisible] = useState(true);
+  // The selected ayah's canonical identity comes from the bbox row the tap
+  // landed on, not from the local ayah key: on a page that crosses a surah
+  // boundary the key repeats and would fetch the wrong surah's ayah.
+  const selectedAyah = resolveSelectedAyah(attachedBboxes, page, ayahKey);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
   // Reciter, auto-read and wrap are session state: they reset when the reader
@@ -168,6 +170,18 @@ export function ReaderScreen({
   const [reciterId, setReciterId] = useState<string>(DEFAULT_SHAYKH_IDENTIFIER);
   const [autoRead, setAutoRead] = useState(false);
   const [wrap, setWrap] = useState(false);
+
+  /*
+   * The boot surface is timed from the reader's first appearance, not from its
+   * mount: the tab navigator mounts tab screens in the background, so a
+   * mount-based hold would burn its second before the reader was ever visible.
+   */
+  const [bootArmed, setBootArmed] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setBootArmed(true);
+    }, []),
+  );
 
   const exit = useCallback(() => {
     if (router.canGoBack()) {
@@ -178,10 +192,6 @@ export function ReaderScreen({
 
     router.replace('/quran');
   }, [router]);
-
-  const toggleChrome = useCallback(() => {
-    setChromeVisible((visible) => !visible);
-  }, []);
 
   // A deep link is applied once, after the edition and its geometry are
   // attached. The flag lives here, not in `ReaderBody`, because `ReaderBody`
@@ -224,7 +234,13 @@ export function ReaderScreen({
   // `/reader/1`, so refreshing (or sharing the address bar) sent the reader
   // back to the page they started from. The ayah/surah params are dropped once
   // consumed, otherwise a later turn would re-apply the original deep link.
+  //
+  // Web only. A phone has no address bar to keep in step, and `setParams` is a
+  // navigation state update: it re-rendered the whole reader a second time on
+  // every turn, right after the pager had already committed the page — work
+  // that landed squarely on the frames the user was watching.
   useEffect(() => {
+    if (Platform.OS !== 'web') return;
     if (initialPage === null) return;
 
     // A deep link is resolved after the catalog/bboxes attach. Until it has
@@ -242,24 +258,39 @@ export function ReaderScreen({
       return;
     }
 
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.pathname = `/reader/${page}`;
-      // Consumed link params must not survive a turn, or a reload would
-      // re-apply the original ayah over the newer page.
-      url.searchParams.delete('surah');
-      url.searchParams.delete('ayah');
-      window.history.replaceState(window.history.state, '', url);
+    // A web runtime without a location is the export's render pass or a test
+    // renderer: keep the router's params as the record of the current page.
+    if (typeof window === 'undefined' || !window.location) {
+      router.setParams({
+        page: String(page),
+        surah: undefined,
+        ayah: undefined,
+      });
 
       return;
     }
 
-    router.setParams({
-      page: String(page),
-      surah: undefined,
-      ayah: undefined,
-    });
+    const url = new URL(window.location.href);
+    url.pathname = `/reader/${page}`;
+    // Consumed link params must not survive a turn, or a reload would
+    // re-apply the original ayah over the newer page.
+    url.searchParams.delete('surah');
+    url.searchParams.delete('ayah');
+    window.history.replaceState(window.history.state, '', url);
   }, [hasInitialLink, initialAyah, initialPage, initialSurah, page, router]);
+
+  /*
+   * One tap on the page margin, one outcome. An open sheet or panel owns the
+   * outside tap and only dismisses itself; while the page is bare, clearing a
+   * selected ayah is the only thing the margin does. With nothing selected the
+   * tap is a no-op so the chrome never disappears under the reader.
+   */
+  const handleBackdrop = useCallback(() => {
+    if (sheet !== null || panel !== null) return;
+    if (selectedAyah === null) return;
+
+    clearSelection();
+  }, [clearSelection, panel, selectedAyah, sheet]);
 
   let body: ReactNode;
   let edition: QuranEdition | null = null;
@@ -267,7 +298,9 @@ export function ReaderScreen({
   let surahs: Readonly<Record<string, SurahMetadata>> = {};
 
   if (!restored || catalog.state.status === 'pending') {
-    body = <ReaderLoading />;
+    // Covered by the boot overlay in practice; if it ever shows on its own,
+    // the wait has no bound and gets no number.
+    body = <ReaderLoading indeterminate />;
   } else if (catalog.state.status === 'error') {
     body = (
       <ErrorState
@@ -294,7 +327,7 @@ export function ReaderScreen({
         key={edition.key}
         editions={editions}
         edition={edition}
-        onToggleChrome={toggleChrome}
+        onBackdropPress={handleBackdrop}
       />
     ) : (
       <EmptyState
@@ -317,11 +350,44 @@ export function ReaderScreen({
 
   const chromeEdition = attachedEdition ?? edition;
 
-  // The selected ayah's canonical identity comes from the bbox row the tap
-  // landed on, not from the local ayah key: on a page that crosses a surah
-  // boundary the key repeats and would fetch the wrong surah's ayah.
-  const selectedAyah = resolveSelectedAyah(attachedBboxes, page, ayahKey);
-  const ayahContent = useAyahContent(selectedAyah?.absoluteNumber ?? null);
+  /*
+   * The boot surface.
+   *
+   * The reader is fast — a warm catalog, warm bbox tables and a cached scan
+   * resolve in a handful of frames — so the branded loader used to flash for
+   * one paint or never be seen at all. `useBootGate` holds it for a deliberate
+   * second after the screen is first focused, *over* the body: the reader still
+   * fetches and paints behind it, so nothing is delayed, only covered, and a
+   * slower boot simply keeps the same surface up until its data is there.
+   *
+   * Its own `testID` keeps it distinguishable from the body's loader
+   * (`ReaderBody` still owns the "switching edition" case).
+   */
+  const pageReady =
+    restored &&
+    catalog.state.status === 'ready' &&
+    status === 'ready' &&
+    attachedBboxes !== null;
+  // A failure, a bad link and an empty catalog are answers, not a wait: the
+  // hold must never cover the state that tells the reader what happened.
+  const answered =
+    catalog.state.status === 'error' ||
+    linkTarget?.kind === 'invalid' ||
+    (catalog.state.status === 'ready' && edition === null);
+  const bootGate = useBootGate(bootArmed);
+  const booting = !answered && (bootGate || !pageReady);
+
+  /*
+   * What the reader is painted with.
+   *
+   * The chrome is the app's, not the scan's: the top bar must be dark glass in
+   * dark mode and white glass in light, so it resolves from the theme tokens
+   * like every other surface. The *paper* belongs to the page and is applied
+   * by `PageTurn` behind the scan, so the bands around a letterboxed page read
+   * as paper while the loading and error states stay on the theme's ground.
+   */
+  const appTheme = useOptionalThemeMode();
+  const isDark = appTheme?.isDark ?? false;
 
   // One lookup, shared by every step below: the same surah metadata that
   // auto-advance uses decides what "next" and "previous" mean.
@@ -407,39 +473,79 @@ export function ReaderScreen({
       return;
     }
 
-    if (action === 'audio') {
+    if (action === 'records') {
+      setSheet(null);
+      router.push('/quran/records');
+    }
+  };
+
+  const openAyahAction = (action: AyahAction) => {
+    if (action === 'listen') {
+      setPanel(null);
       setSheet('audio');
 
       return;
     }
 
-    if (action === 'records') {
+    if (action === 'notes') {
+      if (selectedAyah === null) return;
       setSheet(null);
-      router.push('/quran/records');
+      setPanel(null);
+      router.push({
+        pathname: '/quran/notes',
+        params: {
+          page: String(page),
+          surah: String(selectedAyah.surah),
+          ayah: String(selectedAyah.ayah),
+        },
+      });
 
       return;
     }
 
-    setPanel(action);
     setSheet(null);
+    setPanel(action);
   };
+
+  const overlayOpen = sheet !== null || panel !== null;
+  const activeAyahAction: AyahAction | null =
+    sheet === 'audio' ? 'listen' : panel;
 
   return (
     <ScreenView>
-      {chromeVisible ? (
-        <ReaderHeader
-          surah={surah}
-          ayahKey={ayahKey}
-          page={page}
-          onExit={embedded ? undefined : exit}
-          onOpenSurah={() => setSheet('surah')}
-          onOpenMenu={() => setSheet('menu')}
-        />
-      ) : null}
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
-      <View className="flex-1">{body}</View>
+      <ReaderHeader
+        surah={surah}
+        ayahKey={ayahKey}
+        page={page}
+        showPage={Platform.OS === 'web'}
+        onExit={embedded ? undefined : exit}
+        onOpenSurah={() => setSheet('surah')}
+        onOpenMenu={() => setSheet('menu')}
+      />
 
-      {chromeVisible && chromeEdition ? (
+      <View className="flex-1">
+        {body}
+
+        {booting ? (
+          // The page is already painted underneath; the hold only covers it.
+          <View className="absolute inset-0 bg-background" testID="reader-boot">
+            <ReaderLoading testID="reader-boot-loading" />
+          </View>
+        ) : null}
+
+        {selectedAyah ? (
+          <AyahActionsBubble
+            key={`ayah-actions:${selectedAyah.absoluteNumber}`}
+            visible={!overlayOpen}
+            activeAction={activeAyahAction}
+            onSelect={openAyahAction}
+          />
+        ) : null}
+      </View>
+
+      {Platform.OS === 'web' && chromeEdition ? (
         <ReaderFooter
           page={page}
           firstPage={chromeEdition.firstPage}
@@ -473,7 +579,6 @@ export function ReaderScreen({
 
       <ReaderMenuSheet
         isPresented={sheet === 'menu'}
-        hasSelection={selectedAyah !== null}
         onDismiss={() => setSheet(null)}
         onSelect={openMenuAction}
       />
@@ -502,8 +607,6 @@ export function ReaderScreen({
         surah={selectedAyah?.surah ?? null}
         surahName={surahName}
         ayahKey={selectedAyah ? String(selectedAyah.ayah) : null}
-        content={ayahContent}
-        notes={{ namespace: notesNamespace, ayah: selectedAyah }}
         ayah={selectedAyah}
         onDismiss={() => setPanel(null)}
       />
@@ -514,24 +617,17 @@ export function ReaderScreen({
 type ReaderBodyProps = {
   editions: Readonly<Record<string, QuranEdition>>;
   edition: QuranEdition;
-  onToggleChrome: () => void;
+  onBackdropPress: () => void;
 };
 
-function ReaderBody({ editions, edition, onToggleChrome }: ReaderBodyProps) {
+function ReaderBody({ editions, edition, onBackdropPress }: ReaderBodyProps) {
   const bboxesQuery = useEditionBboxes(edition);
-  const {
-    attachEdition,
-    switchEdition,
-    selectAyah,
-    clearSelection,
-    clearDirection,
-  } = useReaderActions();
-  const { turnForward, turnBackward } = usePageTurn();
+  const { attachEdition, switchEdition, selectAyah } = useReaderActions();
+  const { turnTo } = usePageTurn();
 
   const status = useReaderStatus();
   const page = useReaderPage();
   const ayahKey = useReaderAyahKey();
-  const direction = useReaderDirection();
   const bboxes = useReaderBboxes();
   const currentEditionKey = useReaderEditionKey();
 
@@ -565,58 +661,28 @@ function ReaderBody({ editions, edition, onToggleChrome }: ReaderBodyProps) {
 
   usePagePrefetch(edition, page);
 
-  const handleSwipe = useCallback(
-    (turn: PageTurnSwipe) => {
-      if (turn === 'forward') {
-        turnForward();
-
-        return;
-      }
-
-      turnBackward();
-    },
-    [turnBackward, turnForward],
-  );
-
-  // One tap, one outcome. A tap on a margin clears a selected ayah; only when
-  // nothing is selected does it toggle chrome. Doing both would mean the first
-  // tap that hides the chrome also throws away the reader's selection.
-  const handleBackdrop = useCallback(() => {
-    if (ayahKey !== null) {
-      clearSelection();
-
-      return;
-    }
-
-    onToggleChrome();
-  }, [ayahKey, clearSelection, onToggleChrome]);
-
   if (bboxesQuery.state.status === 'error') {
     return <QueryError onRetry={bboxesQuery.state.retry} />;
   }
 
   if (!editionBboxes || status !== 'ready' || !bboxes) {
-    return <ReaderLoading />;
+    // This frame can be a retry after the boot gate has closed: a bounded
+    // 0–100 claim would be a guess.
+    return <ReaderLoading indeterminate />;
   }
 
   const pageRows = bboxes.byPage[String(page)];
 
   return (
     <PageTurn
-      key={page}
-      direction={direction}
-      onSwipe={handleSwipe}
-      onSettled={clearDirection}
-    >
-      <MushafPage
-        edition={edition}
-        page={page}
-        ayat={pageRows}
-        selectedAyahKey={ayahKey}
-        onSelectAyah={selectAyah}
-        onBackdropPress={handleBackdrop}
-      />
-    </PageTurn>
+      edition={edition}
+      page={page}
+      ayat={pageRows}
+      selectedAyahKey={ayahKey}
+      onSelectAyah={selectAyah}
+      onBackdropPress={onBackdropPress}
+      onPageChange={turnTo}
+    />
   );
 }
 

@@ -98,6 +98,7 @@ describe('feature paths', () => {
   it('gives the deepest owned path the page', () => {
     expect(featureForPath('/quran')).toBe('quran');
     expect(featureForPath('/quran/records')).toBe('quran.records');
+    expect(featureForPath('/quran/notes')).toBe('quran.notes');
     expect(featureForPath('/account/edit')).toBe('account.edit');
     expect(featureForPath('/account/progress')).toBe('account.progress');
     expect(featureForPath('/admin/members/edit')).toBe('admin.members.edit');

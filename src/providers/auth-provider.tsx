@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { AuthUser } from '@/core/types';
 import { useAccount } from '@/features/account/use-account';
+import { useMyGroups } from '@/features/groups/use-group';
 import { readerStore } from '@/features/quran/store/reader-store.instance';
 import { authService } from '@/platform/auth';
 import type { AuthService } from '@/platform/auth/auth.types';
@@ -50,6 +51,7 @@ import {
 /** Namespaces that belong to a session. `quran` is public and stays cached. */
 const PRIVATE_QUERY_KEYS = [
   queryKeys.account.root,
+  queryKeys.groups.root,
   queryKeys.progress.root,
   queryKeys.meetings.root,
   queryKeys.notes.root,
@@ -156,6 +158,7 @@ export function AuthProvider({
   }, [applyUser, service]);
 
   const account = useAccount(user);
+  const groups = useMyGroups(user).groups;
 
   const signInWithEmail = useCallback(
     async (email: string, password: string) =>
@@ -202,6 +205,7 @@ export function AuthProvider({
       status,
       sessionError,
       account,
+      groups,
       signInWithEmail,
       registerWithEmail,
       signInWithGoogle,
@@ -210,6 +214,7 @@ export function AuthProvider({
     }),
     [
       account,
+      groups,
       registerWithEmail,
       retryProfile,
       sessionError,

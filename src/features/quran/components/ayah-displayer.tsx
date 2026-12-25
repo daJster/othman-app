@@ -34,12 +34,18 @@ export type AyahDisplayerProps = {
   blocks: readonly AyahContentBlock[];
   /** Ayah number inside its surah; the number printed in the medallion. */
   ayahNumber?: number | null;
+  /**
+   * Render the ayah-end ornament and number. The notes page hides it because
+   * the surrounding notes already belong to the selected ayah.
+   */
+  showMedallion?: boolean;
   testID?: string;
 };
 
 export function AyahDisplayer({
   blocks,
   ayahNumber = null,
+  showMedallion = true,
   testID = 'ayah-content',
 }: AyahDisplayerProps) {
   const { language } = useDirection();
@@ -48,7 +54,10 @@ export function AyahDisplayer({
   const isDark = theme?.isDark ?? scheme === 'dark';
   const ornament = AYAH_ORNAMENT[isDark ? 'onDark' : 'onLight'];
   const hasNumber =
-    ayahNumber !== null && Number.isInteger(ayahNumber) && ayahNumber > 0;
+    showMedallion &&
+    ayahNumber !== null &&
+    Number.isInteger(ayahNumber) &&
+    ayahNumber > 0;
 
   return (
     <View className="w-full max-w-2xl gap-4 self-center" testID={testID}>
@@ -87,6 +96,7 @@ export function AyahDisplayer({
                 className="mt-2 h-12 w-12 items-center justify-center self-center"
                 accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"
+                testID="ayah-medallion"
               >
                 <Image
                   source={ornament}

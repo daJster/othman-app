@@ -32,6 +32,12 @@ export type ProfileCompletenessProps = {
   className?: string;
   /** The drawer supplies its own footer action; the inline block owns this one. */
   showAction?: boolean;
+  /**
+   * One header line instead of two. In the edit panel the rail is a *summary*
+   * above the fields, so its title and progress share a line and the steps read
+   * as one band instead of a section of their own.
+   */
+  compact?: boolean;
 };
 
 /**
@@ -61,6 +67,7 @@ export function ProfileCompleteness({
   onEdit,
   className,
   showAction = true,
+  compact = false,
 }: ProfileCompletenessProps) {
   const { t } = useTranslation();
 
@@ -106,15 +113,26 @@ export function ProfileCompleteness({
     >
       <View className="flex-row items-start justify-between gap-3">
         <View className="flex-1 gap-0.5">
-          <Text variant="overline" tone="muted">
-            {t('account.completeness.title')}
-          </Text>
-          <Text variant="label">
-            {t('account.completeness.progress', {
-              done,
-              total,
-            })}
-          </Text>
+          {compact ? (
+            <Text variant="label">
+              {t('account.completeness.title')} ·{' '}
+              <Text variant="label" tone="muted">
+                {t('account.completeness.progress', { done, total })}
+              </Text>
+            </Text>
+          ) : (
+            <>
+              <Text variant="overline" tone="muted">
+                {t('account.completeness.title')}
+              </Text>
+              <Text variant="label">
+                {t('account.completeness.progress', {
+                  done,
+                  total,
+                })}
+              </Text>
+            </>
+          )}
         </View>
 
         <Tooltip>

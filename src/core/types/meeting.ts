@@ -69,6 +69,10 @@ export type Meeting = {
   attendees: Attendee[];
   organizer: string;
   location: string;
+  /** The group whose members see this meeting. */
+  groupId?: string | null;
+  groupName?: string;
+  groupNameAr?: string;
   /**
    * Demo content is bilingual, English first.
    *

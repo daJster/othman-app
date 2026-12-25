@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Platform, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Platform, View, useWindowDimensions } from 'react-native';
+import { KeyboardAwareScrollView } from '@/ui/keyboard';
 import { api, useApiQuery } from '@/api';
 import { Avatar } from '@/ui/avatar';
 import { Button } from '@/ui/button';
@@ -146,7 +147,7 @@ export function AttendeeSheet({
           {t('meeting.form.noMembers')}
         </Text>
       ) : (
-        <ScrollView
+        <KeyboardAwareScrollView
           style={{ maxHeight: Math.max(180, window.height * 0.42) }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -197,7 +198,7 @@ export function AttendeeSheet({
               </Pressable>
             );
           })}
-        </ScrollView>
+        </KeyboardAwareScrollView>
       )}
 
       <Button

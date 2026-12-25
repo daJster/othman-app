@@ -1,11 +1,14 @@
 import {
   EMPTY_NOTES,
+  EMPTY_NOTE_REACTIONS,
   NOTES_PAYLOAD_VERSION,
   createNote,
   notesIn,
   notesNamespace,
+  parseNoteReactions,
   parseNotesPayload,
   withNote,
+  withNoteReaction,
   withoutNote,
 } from '../notes';
 
@@ -21,6 +24,12 @@ const NOTE = {
   ayah: AYAH,
   text: ' memorize this ',
   createdAt: 1_700_000_000_000,
+  scope: 'personal' as const,
+  groupId: null,
+  authorId: null,
+  authorName: null,
+  hidden: false,
+  reactions: EMPTY_NOTE_REACTIONS,
 };
 
 describe('notesNamespace', () => {
@@ -56,6 +65,42 @@ describe('parseNotesPayload', () => {
         byNamespace: { guest: [NOTE] },
       }),
     ).toBe(EMPTY_NOTES);
+  });
+
+  it('defaults missing reactions on older notes to zero tallies', () => {
+    const payload = parseNotesPayload({
+      version: NOTES_PAYLOAD_VERSION,
+      byNamespace: { guest: [NOTE] },
+    });
+
+    expect(notesIn(payload, 'guest')[0].reactions).toEqual(
+      EMPTY_NOTE_REACTIONS,
+    );
+  });
+
+  it('preserves valid reaction tallies and ignores invalid stored keys', () => {
+    const payload = parseNotesPayload({
+      version: NOTES_PAYLOAD_VERSION,
+      byNamespace: {
+        guest: [
+          {
+            ...NOTE,
+            reactions: {
+              heart: { count: 3, mine: true },
+              benefit: { count: 1, mine: false },
+              ameen: { count: -2, mine: 'yes' },
+              clap: { count: 99, mine: true },
+            },
+          },
+        ],
+      },
+    });
+
+    expect(notesIn(payload, 'guest')[0].reactions).toEqual({
+      heart: { count: 3, mine: true },
+      benefit: { count: 1, mine: false },
+      ameen: { count: 0, mine: false },
+    });
   });
 
   it('returns the empty payload for junk, arrays and missing namespaces', () => {
@@ -102,6 +147,47 @@ describe('withNote / withoutNote', () => {
   });
 });
 
+describe('reaction tallies', () => {
+  it('sets, replaces and clears the reader reaction without touching others', () => {
+    const withOther = {
+      heart: { count: 2, mine: false },
+      benefit: { count: 0, mine: false },
+      ameen: { count: 0, mine: false },
+    };
+
+    const set = withNoteReaction(withOther, 'heart');
+    expect(set).toEqual({
+      heart: { count: 3, mine: true },
+      benefit: { count: 0, mine: false },
+      ameen: { count: 0, mine: false },
+    });
+
+    const replaced = withNoteReaction(set, 'benefit');
+    expect(replaced).toEqual({
+      heart: { count: 2, mine: false },
+      benefit: { count: 1, mine: true },
+      ameen: { count: 0, mine: false },
+    });
+
+    const repeated = withNoteReaction(replaced, 'benefit');
+    expect(repeated).toEqual(replaced);
+
+    const cleared = withNoteReaction(repeated, null);
+    expect(cleared).toEqual({
+      heart: { count: 2, mine: false },
+      benefit: { count: 0, mine: false },
+      ameen: { count: 0, mine: false },
+    });
+  });
+
+  it('treats malformed stored tallies as empty', () => {
+    expect(parseNoteReactions({ heart: 'nope', benefit: null })).toEqual(
+      EMPTY_NOTE_REACTIONS,
+    );
+    expect(parseNoteReactions(undefined)).toEqual(EMPTY_NOTE_REACTIONS);
+  });
+});
+
 describe('createNote', () => {
   it('trims text and builds a stable id from the injected clock/random', () => {
     const note = createNote(AYAH, '  revise  ', {
@@ -109,7 +195,11 @@ describe('createNote', () => {
       random: () => 0.5,
     });
 
-    expect(note).toMatchObject({ ayah: AYAH, text: 'revise' });
+    expect(note).toMatchObject({
+      ayah: AYAH,
+      text: 'revise',
+      reactions: EMPTY_NOTE_REACTIONS,
+    });
     expect(note.createdAt).toBe(1_700_000_000_000);
     expect(note.id).toMatch(/^[a-z0-9]+-[a-z0-9]+$/);
   });

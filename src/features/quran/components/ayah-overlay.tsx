@@ -32,9 +32,9 @@ export type AyahOverlayProps = {
   selectedAyahKey: string | null;
   onSelectAyah: (ayahKey: string) => void;
   /**
-   * A tap on the margin. The reader decides what that means — clear a
-   * selection, or toggle chrome when nothing is selected — so one tap can never
-   * do both. The label follows the same rule.
+   * A tap on the margin while an ayah is selected clears the selection. With no
+   * selection there is no backdrop button, because tapping the page margin must
+   * never hide the fixed top bar.
    */
   onBackdropPress: () => void;
 };
@@ -49,17 +49,15 @@ export function AyahOverlay({
 
   return (
     <View className="absolute inset-0" pointerEvents="box-none">
-      <Pressable
-        className="absolute inset-0"
-        accessibilityRole="button"
-        accessibilityLabel={
-          selectedAyahKey
-            ? t('reader.clearSelection')
-            : t('reader.toggleChrome')
-        }
-        onPress={onBackdropPress}
-        testID="ayah-overlay-backdrop"
-      />
+      {selectedAyahKey ? (
+        <Pressable
+          className="absolute inset-0"
+          accessibilityRole="button"
+          accessibilityLabel={t('reader.clearSelection')}
+          onPress={onBackdropPress}
+          testID="ayah-overlay-backdrop"
+        />
+      ) : null}
 
       {Object.entries(ayat).flatMap(([ayahKey, row]) =>
         row.bboxes.map((bbox, index) => {

@@ -8,18 +8,13 @@ import {
   type ComponentRef,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  TextInput,
-  View,
-} from 'react-native';
+import { Platform, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from '@/ui/keyboard';
 import type { AuthErrorCode } from '@/core/types';
 import { sanitizeReturnTo } from '@/features/auth/return-to';
 import {
   DEV_SWITCHER_ENABLED,
-  DevAccountList,
+  DevAccountChips,
 } from '@/features/auth/dev-accounts';
 import { GOOGLE_MARK } from '@/features/brand/assets';
 import { BrandMark } from '@/features/brand/brand-mark';
@@ -239,222 +234,220 @@ export default function SignInScreen() {
         <title>{`${t('auth.signIn.title')} · ${t('app.name')}`}</title>
       </Head>
 
-      <KeyboardAvoidingView
+      <KeyboardAwareScrollView
         className="flex-1"
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        contentContainerClassName="grow justify-center px-gutter py-section"
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={24}
       >
-        <ScrollView
-          contentContainerClassName="grow justify-center px-gutter py-section"
-          keyboardShouldPersistTaps="handled"
-        >
-          <View className="mx-auto w-full max-w-md gap-8">
-            <View className="flex-row items-center justify-between gap-4">
-              <BrandMark className="h-9 w-16" />
-              <Button
-                variant="ghost"
-                size="icon"
-                accessibilityLabel={t('action.cancel')}
-                onPress={close}
-                disabled={busy}
-                testID="auth-cancel"
-              >
-                <Icon name="close" size={20} tone="muted" />
-              </Button>
-            </View>
+        <View className="mx-auto w-full max-w-md gap-8">
+          <View className="flex-row items-center justify-between gap-4">
+            <BrandMark className="h-9 w-16" />
+            <Button
+              variant="ghost"
+              size="icon"
+              accessibilityLabel={t('action.cancel')}
+              onPress={close}
+              disabled={busy}
+              testID="auth-cancel"
+            >
+              <Icon name="close" size={20} tone="muted" />
+            </Button>
+          </View>
 
-            <Card>
-              <CardHeader className="gap-2">
-                <Text accessibilityRole="header" variant="title">
-                  {t('auth.signIn.title')}
+          {/*
+              Development only, and deliberately above the card: reaching a
+              role is the first thing a reviewer does, and burying four rows
+              under the credential form made it a scroll. The full name + email
+              list stays in the account switcher.
+            */}
+          {DEV_SWITCHER_ENABLED ? (
+            <View className="gap-2">
+              <View className="flex-row items-baseline justify-between gap-2">
+                <Text variant="overline" tone="muted">
+                  {t('auth.dev.accountsTitle')}
                 </Text>
-                <Text tone="muted">{t('auth.signIn.subtitle')}</Text>
-              </CardHeader>
+                <Text variant="caption" tone="muted">
+                  {t('auth.dev.accountsHint')}
+                </Text>
+              </View>
+              <DevAccountChips />
+            </View>
+          ) : null}
 
-              <CardContent className="gap-5">
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="gap-2"
-                  accessibilityLabel={t('auth.signIn.google')}
-                  onPress={() => void handleGoogle()}
-                  disabled={busy}
-                  testID="auth-google"
-                >
-                  <Image
-                    source={GOOGLE_MARK}
-                    className="h-5 w-5"
-                    contentFit="contain"
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                  />
-                  <ButtonText size="lg" variant="outline">
-                    {pending ? t('action.loading') : t('auth.signIn.google')}
-                  </ButtonText>
-                </Button>
+          <Card>
+            <CardHeader className="gap-2">
+              <Text accessibilityRole="header" variant="title">
+                {t('auth.signIn.title')}
+              </Text>
+              <Text tone="muted">{t('auth.signIn.subtitle')}</Text>
+            </CardHeader>
 
-                {step === 'email' ? errorNotice : null}
+            <CardContent className="gap-5">
+              <Button
+                size="lg"
+                variant="outline"
+                className="gap-2"
+                accessibilityLabel={t('auth.signIn.google')}
+                onPress={() => void handleGoogle()}
+                disabled={busy}
+                testID="auth-google"
+              >
+                <Image
+                  source={GOOGLE_MARK}
+                  className="h-5 w-5"
+                  contentFit="contain"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                />
+                <ButtonText size="lg" variant="outline">
+                  {pending ? t('action.loading') : t('auth.signIn.google')}
+                </ButtonText>
+              </Button>
 
-                <View className="flex-row items-center gap-3">
-                  <Separator className="flex-1" />
-                  <Text variant="caption" tone="muted">
-                    {t('auth.signIn.or')}
-                  </Text>
-                  <Separator className="flex-1" />
-                </View>
+              {step === 'email' ? errorNotice : null}
 
-                {step === 'email' ? (
-                  <View className="gap-3">
-                    <View className="flex-row items-baseline justify-between gap-2">
-                      <Text variant="subtitle">
-                        {t('auth.signIn.emailTitle')}
-                      </Text>
-                      <Text variant="caption" tone="muted">
-                        1 / 2
-                      </Text>
-                    </View>
-                    <Text variant="caption" tone="muted">
-                      {t('auth.signIn.emailHint')}
+              <View className="flex-row items-center gap-3">
+                <Separator className="flex-1" />
+                <Text variant="caption" tone="muted">
+                  {t('auth.signIn.or')}
+                </Text>
+                <Separator className="flex-1" />
+              </View>
+
+              {step === 'email' ? (
+                <View className="gap-3">
+                  <View className="flex-row items-baseline justify-between gap-2">
+                    <Text variant="subtitle">
+                      {t('auth.signIn.emailTitle')}
                     </Text>
-                    <Label htmlFor="auth-email">{t('label.email')}</Label>
+                    <Text variant="caption" tone="muted">
+                      1 / 2
+                    </Text>
+                  </View>
+                  <Text variant="caption" tone="muted">
+                    {t('auth.signIn.emailHint')}
+                  </Text>
+                  <Label htmlFor="auth-email">{t('label.email')}</Label>
+                  <Input
+                    id="auth-email"
+                    testID="auth-email"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoComplete="email"
+                    autoFocus={Platform.OS === 'web'}
+                    keyboardType="email-address"
+                    returnKeyType="next"
+                    textContentType="emailAddress"
+                    editable={!busy}
+                    invalid={fieldError !== null}
+                    accessibilityLabel={t('label.email')}
+                    onSubmitEditing={continueWithEmail}
+                  />
+                  {fieldError ? (
+                    <Text
+                      variant="caption"
+                      tone="destructive"
+                      accessibilityRole="alert"
+                      accessibilityLiveRegion="polite"
+                    >
+                      {fieldError}
+                    </Text>
+                  ) : null}
+                  <Button
+                    label={t('action.continue')}
+                    onPress={continueWithEmail}
+                    disabled={busy}
+                    testID="auth-continue"
+                  />
+                </View>
+              ) : (
+                <View className="gap-3">
+                  <View className="flex-row items-baseline justify-between gap-2">
+                    <Text variant="subtitle">
+                      {t('auth.signIn.passwordTitle')}
+                    </Text>
+                    <Text variant="caption" tone="muted">
+                      2 / 2
+                    </Text>
+                  </View>
+                  <Text variant="caption" tone="muted">
+                    {t('auth.signIn.passwordHint', { email })}
+                  </Text>
+                  <Label htmlFor="auth-password">{t('label.password')}</Label>
+                  <View className="flex-row items-center gap-2">
                     <Input
-                      id="auth-email"
-                      testID="auth-email"
-                      value={email}
-                      onChangeText={setEmail}
+                      id="auth-password"
+                      ref={passwordRef}
+                      testID="auth-password"
+                      value={password}
+                      onChangeText={setPassword}
+                      secureTextEntry={!revealPassword}
                       autoCapitalize="none"
-                      autoComplete="email"
-                      autoFocus={Platform.OS === 'web'}
-                      keyboardType="email-address"
-                      returnKeyType="next"
-                      textContentType="emailAddress"
+                      autoComplete="current-password"
+                      textContentType="password"
                       editable={!busy}
                       invalid={fieldError !== null}
-                      accessibilityLabel={t('label.email')}
-                      onSubmitEditing={continueWithEmail}
-                    />
-                    {fieldError ? (
-                      <Text
-                        variant="caption"
-                        tone="destructive"
-                        accessibilityRole="alert"
-                        accessibilityLiveRegion="polite"
-                      >
-                        {fieldError}
-                      </Text>
-                    ) : null}
-                    <Button
-                      label={t('action.continue')}
-                      onPress={continueWithEmail}
-                      disabled={busy}
-                      testID="auth-continue"
-                    />
-                  </View>
-                ) : (
-                  <View className="gap-3">
-                    <View className="flex-row items-baseline justify-between gap-2">
-                      <Text variant="subtitle">
-                        {t('auth.signIn.passwordTitle')}
-                      </Text>
-                      <Text variant="caption" tone="muted">
-                        2 / 2
-                      </Text>
-                    </View>
-                    <Text variant="caption" tone="muted">
-                      {t('auth.signIn.passwordHint', { email })}
-                    </Text>
-                    <Label htmlFor="auth-password">{t('label.password')}</Label>
-                    <View className="flex-row items-center gap-2">
-                      <Input
-                        id="auth-password"
-                        ref={passwordRef}
-                        testID="auth-password"
-                        value={password}
-                        onChangeText={setPassword}
-                        secureTextEntry={!revealPassword}
-                        autoCapitalize="none"
-                        autoComplete="current-password"
-                        textContentType="password"
-                        editable={!busy}
-                        invalid={fieldError !== null}
-                        accessibilityLabel={t('label.password')}
-                        onSubmitEditing={() => void handleEmailSignIn()}
-                        className="flex-1"
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        accessibilityLabel={
-                          revealPassword
-                            ? t('label.hidePassword')
-                            : t('label.showPassword')
-                        }
-                        onPress={() => setRevealPassword((value) => !value)}
-                        disabled={busy}
-                        testID="auth-reveal-password"
-                      >
-                        <Icon
-                          name={revealPassword ? 'eye-off' : 'eye'}
-                          size={20}
-                          tone="muted"
-                        />
-                      </Button>
-                    </View>
-                    {fieldError ? (
-                      <Text
-                        variant="caption"
-                        tone="destructive"
-                        accessibilityRole="alert"
-                        accessibilityLiveRegion="polite"
-                      >
-                        {fieldError}
-                      </Text>
-                    ) : null}
-                    {errorNotice}
-                    <Button
-                      label={pending ? t('action.loading') : t('action.signIn')}
-                      onPress={() => void handleEmailSignIn()}
-                      disabled={busy}
-                      testID="auth-submit"
+                      accessibilityLabel={t('label.password')}
+                      onSubmitEditing={() => void handleEmailSignIn()}
+                      className="flex-1"
                     />
                     <Button
                       variant="ghost"
-                      label={t('auth.signIn.back')}
-                      onPress={() => {
-                        setStep('email');
-                        setPassword('');
-                        setRevealPassword(false);
-                        setErrorCode(null);
-                        setFieldError(null);
-                      }}
+                      size="icon"
+                      accessibilityLabel={
+                        revealPassword
+                          ? t('label.hidePassword')
+                          : t('label.showPassword')
+                      }
+                      onPress={() => setRevealPassword((value) => !value)}
                       disabled={busy}
-                      testID="auth-back-to-email"
-                    />
+                      testID="auth-reveal-password"
+                    >
+                      <Icon
+                        name={revealPassword ? 'eye-off' : 'eye'}
+                        size={20}
+                        tone="muted"
+                      />
+                    </Button>
                   </View>
-                )}
-              </CardContent>
-            </Card>
-
-            {/*
-              Development only: one tap per seeded account. The block is outside
-              the sign-in card so it never looks like a product affordance, and
-              it disappears entirely in a release build.
-            */}
-            {DEV_SWITCHER_ENABLED ? (
-              <View className="gap-2">
-                <View className="gap-0.5">
-                  <Text variant="overline" tone="muted">
-                    {t('auth.dev.accountsTitle')}
-                  </Text>
-                  <Text variant="caption" tone="muted">
-                    {t('auth.dev.accountsHint')}
-                  </Text>
+                  {fieldError ? (
+                    <Text
+                      variant="caption"
+                      tone="destructive"
+                      accessibilityRole="alert"
+                      accessibilityLiveRegion="polite"
+                    >
+                      {fieldError}
+                    </Text>
+                  ) : null}
+                  {errorNotice}
+                  <Button
+                    label={pending ? t('action.loading') : t('action.signIn')}
+                    onPress={() => void handleEmailSignIn()}
+                    disabled={busy}
+                    testID="auth-submit"
+                  />
+                  <Button
+                    variant="ghost"
+                    label={t('auth.signIn.back')}
+                    onPress={() => {
+                      setStep('email');
+                      setPassword('');
+                      setRevealPassword(false);
+                      setErrorCode(null);
+                      setFieldError(null);
+                    }}
+                    disabled={busy}
+                    testID="auth-back-to-email"
+                  />
                 </View>
-                <DevAccountList />
-              </View>
-            ) : null}
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+              )}
+            </CardContent>
+          </Card>
+        </View>
+      </KeyboardAwareScrollView>
     </ScreenView>
   );
 }

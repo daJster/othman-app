@@ -44,6 +44,12 @@ export type ReaderHeaderProps = {
   surah: SurahMetadata | null;
   ayahKey: string | null;
   page: number;
+  /**
+   * Show the page in the position line. Web keeps it (no thumb swipe, and the
+   * footer is the pagination control there); the phone hides it, because the
+   * gesture is the page control and the line should only carry a selected ayah.
+   */
+  showPage?: boolean;
   /** Omitted when the reader is a tab's own screen and cannot be dismissed. */
   onExit?: () => void;
   onOpenSurah: () => void;
@@ -54,6 +60,7 @@ export function ReaderHeader({
   surah,
   ayahKey,
   page,
+  showPage = true,
   onExit,
   onOpenSurah,
   onOpenMenu,
@@ -69,14 +76,17 @@ export function ReaderHeader({
       : surah.nameEnglish
     : t('nav.quran');
 
-  const position = t('reader.pageIndicator', {
-    page: formatReaderNumber(page, language),
-  });
+  const position = showPage
+    ? t('reader.pageIndicator', {
+        page: formatReaderNumber(page, language),
+      })
+    : null;
   const ayah = ayahKey
     ? t('reader.ayahIndicator', {
         ayah: formatReaderNumber(Number(ayahKey), language),
       })
     : null;
+  const detail = [position, ayah].filter(Boolean).join(' · ');
 
   return (
     <View
@@ -105,14 +115,16 @@ export function ReaderHeader({
         <Text variant="label" numberOfLines={1}>
           {surahName}
         </Text>
-        <Text
-          variant="caption"
-          tone="muted"
-          className="tabular-nums"
-          numberOfLines={1}
-        >
-          {ayah ? `${position} · ${ayah}` : position}
-        </Text>
+        {detail ? (
+          <Text
+            variant="caption"
+            tone="muted"
+            className="tabular-nums"
+            numberOfLines={1}
+          >
+            {detail}
+          </Text>
+        ) : null}
       </Pressable>
 
       <Button

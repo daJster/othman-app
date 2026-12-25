@@ -27,27 +27,13 @@ jest.mock('expo-router', () => ({
 
 jest.mock('expo-router/head', () => () => null);
 
-jest.mock('@/providers/auth-provider', () => ({
-  useAuth: () => ({ user: { uid: 'u1' } }),
-}));
-
 jest.mock('@/features/quran/reader-screen', () => {
   const React = require('react');
   const { Text } = require('react-native');
 
   return {
-    ReaderScreen: ({
-      embedded,
-      notesNamespace,
-    }: {
-      embedded?: boolean;
-      notesNamespace?: string;
-    }) =>
-      React.createElement(
-        Text,
-        { testID: 'reader-screen' },
-        `${String(embedded)}:${notesNamespace}`,
-      ),
+    ReaderScreen: ({ embedded }: { embedded?: boolean }) =>
+      React.createElement(Text, { testID: 'reader-screen' }, String(embedded)),
   };
 });
 
@@ -61,7 +47,7 @@ describe('QuranScreen', () => {
     await render(<QuranScreen />);
 
     expect(screen.getByTestId('reader-screen')).toBeTruthy();
-    expect(screen.getByText('true:user:u1')).toBeTruthy();
+    expect(screen.getByText('true')).toBeTruthy();
 
     // The old landing page and its bands are gone.
     expect(screen.queryAllByTestId(/quran-.*-band/)).toHaveLength(0);

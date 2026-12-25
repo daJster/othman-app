@@ -1,4 +1,4 @@
-import { bboxToRect, fitBox } from '../bbox-geometry';
+import { bboxToRect, fitBox, pageFrame } from '../bbox-geometry';
 
 /**
  * Geometry is the difference between "the ayah was tapped" and "a rectangle
@@ -100,5 +100,60 @@ describe('fitBox', () => {
 
     expect(box.width).toBeLessThanOrEqual(390.5);
     expect(box.height).toBeLessThanOrEqual(568.4);
+  });
+});
+
+describe('pageFrame', () => {
+  // The two scans this app ships, at their native sizes.
+  const TAJWEED = { width: 776, height: 1053 };
+  const MEDINA = { width: 759, height: 1100 };
+
+  it('fits the scan by its own ratio, not by the configured frame', () => {
+    const { box, frame } = pageFrame(TAJWEED, { width: 411, height: 683 });
+
+    // 411/776 = 0.53, 683/1053 = 0.65: width is the constraint.
+    expect(box).toEqual({ width: 411, height: 557 });
+    // Without a trim the scan *is* the box: no letterbox to misplace boxes.
+    expect(frame).toEqual({ width: 411, height: 557 });
+    expect(box.width / box.height).toBeCloseTo(776 / 1053, 2);
+  });
+
+  it('fits a taller scan without a letterbox either', () => {
+    const { box, frame } = pageFrame(MEDINA, { width: 411, height: 683 });
+
+    expect(box.width / box.height).toBeCloseTo(759 / 1100, 2);
+    expect(frame).toEqual(box);
+  });
+
+  it('trims evenly and keeps the ratio', () => {
+    const { box, frame, offset } = pageFrame(
+      TAJWEED,
+      { width: 411, height: 683 },
+      0.05,
+    );
+
+    // 5% of each side is cropped, so the scan is ~11% larger than the box.
+    expect(frame.width).toBeGreaterThan(box.width);
+    expect(frame.height).toBeGreaterThan(box.height);
+    expect(frame.width / frame.height).toBeCloseTo(box.width / box.height, 2);
+    // Centred, and the two offsets are what the crop takes from each side.
+    expect(offset.width * 2).toBeCloseTo(frame.width - box.width, 0);
+    expect(offset.height * 2).toBeCloseTo(frame.height - box.height, 0);
+  });
+
+  it('caps a runaway trim at a fifth of each side', () => {
+    const { frame } = pageFrame(TAJWEED, { width: 411, height: 683 }, 5);
+
+    // 0.2 each side means the scan is 411 / 0.6 ≈ 685 points wide.
+    expect(frame.width).toBeLessThan(700);
+    expect(frame.width).toBeGreaterThan(650);
+  });
+
+  it('is empty before the container is measured', () => {
+    expect(pageFrame(TAJWEED, { width: 0, height: 0 })).toEqual({
+      box: { width: 0, height: 0 },
+      frame: { width: 0, height: 0 },
+      offset: { width: 0, height: 0 },
+    });
   });
 });

@@ -149,8 +149,116 @@ function migrate(db: DatabaseSync): void {
     db.exec('PRAGMA user_version = 2;');
   }
 
+  if (version < 3) {
+    /*
+     * Groups and the two group-scoped domains.
+     *
+     * A user belongs to at most one group (`user_id` is the membership primary
+     * key). That is the simple model the UI needs: one group badge on the
+     * account, one group's meetings, one shared-notes bucket. A real deployment
+     * can relax the key later without changing the record shape.
+     *
+     * Existing meetings and notes are migrated in place: meetings join the
+     * seeded halqa (seed backfills nulls), personal notes keep their owner and
+     * become `personal` scope.
+     */
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS groups (
+        id             TEXT PRIMARY KEY,
+        name           TEXT NOT NULL,
+        name_ar        TEXT,
+        kind           TEXT NOT NULL DEFAULT 'halqa',
+        description    TEXT NOT NULL DEFAULT '',
+        description_ar TEXT,
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS group_members (
+        user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        group_id   TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        role       TEXT NOT NULL DEFAULT 'member',
+        joined_at  TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_group_members_group
+        ON group_members(group_id);
+
+      ALTER TABLE meetings ADD COLUMN group_id TEXT
+        REFERENCES groups(id) ON DELETE SET NULL;
+
+      ALTER TABLE quran_notes ADD COLUMN scope TEXT NOT NULL DEFAULT 'personal';
+
+      ALTER TABLE quran_notes ADD COLUMN group_id TEXT
+        REFERENCES groups(id) ON DELETE SET NULL;
+
+      CREATE INDEX IF NOT EXISTS idx_meetings_group
+        ON meetings(group_id, date);
+
+      CREATE INDEX IF NOT EXISTS idx_notes_group
+        ON quran_notes(group_id, scope, absolute_number);
+    `);
+    db.exec('PRAGMA user_version = 3;');
+  }
+
+  if (version < 4) {
+    /*
+     * Several groups per user, plus note moderation.
+     *
+     * `group_members.user_id` was the primary key in v3, which made one group
+     * per user a schema fact. The membership is now keyed by
+     * `(user_id, group_id)`; SQLite cannot alter a primary key, so the table is
+     * rebuilt and its rows copied. `hidden` is the leader's moderation flag on
+     * a shared note; personal notes ignore it.
+     */
+    db.exec(`
+      CREATE TABLE group_members_next (
+        user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        group_id   TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        role       TEXT NOT NULL DEFAULT 'member',
+        joined_at  TEXT NOT NULL,
+        PRIMARY KEY (user_id, group_id)
+      );
+
+      INSERT OR IGNORE INTO group_members_next
+        (user_id, group_id, role, joined_at)
+      SELECT user_id, group_id, role, joined_at FROM group_members;
+
+      DROP TABLE group_members;
+
+      ALTER TABLE group_members_next RENAME TO group_members;
+
+      CREATE INDEX IF NOT EXISTS idx_group_members_group
+        ON group_members(group_id);
+
+      ALTER TABLE quran_notes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+
+      CREATE INDEX IF NOT EXISTS idx_notes_group_scope
+        ON quran_notes(group_id, scope, hidden, absolute_number);
+    `);
+    db.exec('PRAGMA user_version = 4;');
+  }
+
+  if (version < 5) {
+    /*
+     * One reader reaction per note. Replacing a choice updates the single row,
+     * and the composite primary key makes that rule a schema fact. Both foreign
+     * keys cascade so deleting a note or an account cannot leave orphan rows.
+     */
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS quran_note_reactions (
+        note_id    TEXT NOT NULL REFERENCES quran_notes(id) ON DELETE CASCADE,
+        user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reaction   TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (note_id, user_id)
+      );
+    `);
+    db.exec('PRAGMA user_version = 5;');
+  }
+
   // Future migrations:
-  // if (version < 3) { db.exec('ALTER TABLE …'); db.exec('PRAGMA user_version = 3;'); }
+  // if (version < 6) { db.exec('ALTER TABLE …'); db.exec('PRAGMA user_version = 6;'); }
 }
 
 /**

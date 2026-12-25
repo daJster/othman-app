@@ -118,7 +118,12 @@ describe('command registry', () => {
     expect(api.quran.ayah.ready?.({ absoluteNumber: null })).toBe(false);
     expect(api.quran.bboxes.ready?.({ edition: null })).toBe(false);
     expect(
-      api.notes.byAyah.ready?.({ namespace: 'n', absoluteNumber: null }),
+      api.notes.byAyah.ready?.({
+        namespace: 'n',
+        scope: 'personal',
+        groupId: null,
+        absoluteNumber: null,
+      }),
     ).toBe(false);
     expect(
       api.tafsir.content.ready?.({ type: 'surah', ayah: null, sourceId: 1 }),

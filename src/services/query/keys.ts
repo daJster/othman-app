@@ -85,6 +85,12 @@ export const queryKeys = {
     byUid: (uid: string) => ['othman', 'account', uid] as const,
   },
 
+  groups: {
+    /** The signed-in reader's membership. Sign-out clears this. */
+    root: ['othman', 'groups'] as const,
+    mine: ['othman', 'groups', 'mine'] as const,
+  },
+
   progress: {
     /** Every progress read. Sign-out clears this. */
     root: ['othman', 'progress'] as const,
@@ -128,13 +134,26 @@ export const queryKeys = {
     /** Every local notes read. Sign-out clears this, unlike public Quran data. */
     root: ['othman', 'notes'] as const,
     /**
-     * One ayah's notes *for one namespace*.
+     * One ayah's notes *for one namespace and scope*.
      *
-     * The namespace is part of the key, not a filter applied after the cache:
-     * account A's cached list must not be readable under account B's key.
+     * The namespace and group are part of the key, not a filter applied after
+     * the cache: account A's private notes and group B's shared notes must
+     * never be readable under another identity's key.
      */
-    byAyah: (namespace: string, absoluteNumber: number) =>
-      ['othman', 'notes', namespace, absoluteNumber] as const,
+    byAyah: (
+      namespace: string,
+      scope: 'personal' | 'shared',
+      groupId: string | null,
+      absoluteNumber: number,
+    ) =>
+      [
+        'othman',
+        'notes',
+        namespace,
+        scope,
+        groupId ?? 'none',
+        absoluteNumber,
+      ] as const,
   },
 
   tafsir: {

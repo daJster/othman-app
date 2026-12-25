@@ -1,7 +1,7 @@
 import { Host, List, ListItem, RNHostView } from '@expo/ui';
 import { usePathname, useRouter } from 'expo-router';
 import Head from 'expo-router/head';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform, useColorScheme, View } from 'react-native';
 import { RequireAuth } from '@/features/auth/require-auth';
@@ -9,10 +9,14 @@ import {
   DEV_SWITCHER_ENABLED,
   DevAccountDialog,
 } from '@/features/auth/dev-accounts';
-import { AccountDetailsDrawer } from '@/features/account/account-details-drawer';
+import { AccountProfileDrawer } from '@/features/account/account-details-drawer';
 import { AccountSettingsWeb } from '@/features/account/account-settings-web';
 import { AccountSkeleton } from '@/features/account/account-skeleton';
 import { FeedbackDialog } from '@/features/account/feedback-dialog';
+import type {
+  ProfileField,
+  ProfilePanelMode,
+} from '@/features/account/profile-panel';
 import { NoticesSheet } from '@/features/home/notices-sheet';
 import { ProfileHeader } from '@/features/account/profile-header';
 import { PreferencesSection } from '@/features/settings/preferences-section';
@@ -87,12 +91,20 @@ export default function AccountScreen() {
   );
 }
 
+/** One opening of the profile panel: fresh mode, fresh draft, fresh slide. */
+type ProfileView = {
+  open: boolean;
+  mode: ProfilePanelMode;
+  focus: ProfileField | null;
+  nonce: number;
+};
+
 function AccountContent() {
   const { t } = useTranslation();
   const router = useRouter();
   const pathname = usePathname();
   const scheme = useColorScheme();
-  const { authUser, state } = useCurrentAccount();
+  const { authUser, state, groups } = useCurrentAccount();
   const signOut = useSignOut();
   const session = useSessionRole();
   const flags = useFeatures();
@@ -100,7 +112,8 @@ function AccountContent() {
   const toast = useToast();
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [profile, setProfile] = useState<ProfileView | null>(null);
+  const profileNonce = useRef(0);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -108,7 +121,33 @@ function AccountContent() {
   const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
 
   const title = `${t('nav.account')} · ${t('app.name')}`;
-  const openEdit = () => router.push('/account/edit');
+  const writable = flags.view('account.edit').writable;
+
+  /*
+   * Viewing and editing are one panel with two modes. The header's two
+   * affordances open the same surface at different depths: the identity block
+   * opens the facts, the Edit action opens the form, and a row tapped inside
+   * the facts opens the form *on that row*.
+   */
+  const openProfile = (
+    mode: ProfilePanelMode = 'view',
+    focus: ProfileField | null = null,
+  ) => {
+    if (mode === 'edit' && Platform.OS === 'web') {
+      router.push('/account/edit');
+
+      return;
+    }
+
+    profileNonce.current += 1;
+    setProfile({ open: true, mode, focus, nonce: profileNonce.current });
+  };
+
+  const closeProfile = () =>
+    setProfile((current) => (current ? { ...current, open: false } : current));
+
+  const openDetails = () => openProfile('view');
+  const openEdit = () => openProfile('edit');
   const openSignOut = () => setSignOutOpen(true);
   const openAbout = () => router.push('/about');
   const openMembers = () => router.push('/admin/members');
@@ -198,10 +237,9 @@ function AccountContent() {
             <GlassPanel radius="card" weight="panel" className="px-gutter">
               <ProfileHeader
                 account={state.data}
-                onEdit={
-                  flags.view('account.edit').writable ? openEdit : undefined
-                }
-                onDetails={() => setDetailsOpen(true)}
+                groups={groups}
+                onEdit={writable ? openEdit : undefined}
+                onDetails={openDetails}
               />
 
               <ListSectionHeader
@@ -256,10 +294,9 @@ function AccountContent() {
 
                 <ProfileHeader
                   account={state.data}
-                  onEdit={
-                    flags.view('account.edit').writable ? openEdit : undefined
-                  }
-                  onDetails={() => setDetailsOpen(true)}
+                  groups={groups}
+                  onEdit={writable ? openEdit : undefined}
+                  onDetails={openDetails}
                 />
               </View>
             </RNHostView>
@@ -365,15 +402,25 @@ function AccountContent() {
         </Host>
       )}
 
-      <AccountDetailsDrawer
-        account={state.data}
-        open={detailsOpen}
-        onClose={() => setDetailsOpen(false)}
-        onEdit={() => {
-          setDetailsOpen(false);
-          openEdit();
-        }}
-      />
+      {/*
+        One surface, two modes, mounted per opening: a fresh draft and a fresh
+        slide on every open, and no stale draft left behind after a close.
+      */}
+      {profile ? (
+        <AccountProfileDrawer
+          key={profile.nonce}
+          account={state.data}
+          open={profile.open}
+          initialMode={profile.mode}
+          initialFocus={profile.focus}
+          writable={writable}
+          onClose={closeProfile}
+          onSaved={() => {
+            closeProfile();
+            toast.show(t('account.edit.saved'), { tone: 'success' });
+          }}
+        />
+      ) : null}
 
       <FeedbackDialog
         open={feedbackOpen}

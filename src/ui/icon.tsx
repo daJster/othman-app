@@ -2,8 +2,15 @@ import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import type { LucideIcon } from 'lucide-react-native';
 import { Platform } from 'react-native';
 import BookOpen from 'lucide-react-native/icons/book-open';
+import BookOpenText from 'lucide-react-native/icons/book-open-text';
+import Heart from 'lucide-react-native/icons/heart';
+import HandHeart from 'lucide-react-native/icons/hand-heart';
+import Headphones from 'lucide-react-native/icons/headphones';
+import Lightbulb from 'lucide-react-native/icons/lightbulb';
+import NotebookPen from 'lucide-react-native/icons/notebook-pen';
 import Bell from 'lucide-react-native/icons/bell';
 import Bookmark from 'lucide-react-native/icons/bookmark';
+import Copy from 'lucide-react-native/icons/copy';
 import Calendar from 'lucide-react-native/icons/calendar';
 import CalendarCheck from 'lucide-react-native/icons/calendar-check';
 import Camera from 'lucide-react-native/icons/camera';
@@ -129,9 +136,16 @@ const ICON_COMPONENTS = {
   search: Search,
   layers: Layers,
   pencil: Pencil,
+  headphones: Headphones,
+  'book-open-text': BookOpenText,
+  'notebook-pen': NotebookPen,
+  copy: Copy,
   volume: Volume2,
   play: Play,
   pause: Pause,
+  heart: Heart,
+  lightbulb: Lightbulb,
+  'hand-heart': HandHeart,
   close: X,
   eye: Eye,
   'eye-off': EyeOff,
@@ -145,6 +159,7 @@ const TONE_CLASS = {
   'primary-foreground': 'text-primary-foreground',
   brass: 'text-brass',
   success: 'text-success',
+  warning: 'text-warning',
   info: 'text-info',
   destructive: 'text-destructive',
   parchment: 'text-parchment',

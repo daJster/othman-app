@@ -24,6 +24,7 @@
  * day/count data. The class strings have to stay literal — a Tailwind scanner
  * cannot see a concatenated class name.
  */
+import { memo, useMemo } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/ui/text';
 
@@ -173,7 +174,7 @@ function labelsFor(
   return shown;
 }
 
-export default function ContributionGraph({
+export default memo(function ContributionGraph({
   weeks,
   columns = DEFAULT_COLUMNS,
   cellSize = DEFAULT_CELL,
@@ -189,45 +190,58 @@ export default function ContributionGraph({
   const start = Number.isFinite(weekStart)
     ? ((Math.floor(weekStart) % 7) + 7) % 7
     : 0;
-  const cells = cellsFor(weeks, columnCount * ROWS, start);
 
-  const grid = (
-    <View className="flex-row" style={{ gap }}>
-      {new Array(columnCount).fill(undefined).map((_, columnIndex) => (
-        <View
-          // Columns have no identity of their own; index is the week offset.
-          key={columnIndex}
-          className="flex-col"
-          style={{ gap }}
-        >
-          {cells
-            .slice(columnIndex * ROWS, columnIndex * ROWS + ROWS)
-            .map((entry, rowIndex) =>
-              entry ? (
-                <View
-                  key={entry.day}
-                  testID="contribution-cell"
-                  accessible
-                  accessibilityLabel={
-                    entry.accessibilityLabel ?? `${entry.day}: ${entry.count}`
-                  }
-                  className={`${radiusClass} ${entry.golden ? 'bg-brass' : RAMP[entry.level ?? levelFor(entry.count)]}${entry.outside ? 'opacity-30' : ''}`}
-                  style={{ width: cell, height: cell }}
-                />
-              ) : (
-                <View
-                  key={`empty-${columnIndex}-${rowIndex}`}
-                  testID="contribution-cell"
-                  accessibilityElementsHidden
-                  importantForAccessibility="no"
-                  className={`${radiusClass} bg-transparent`}
-                  style={{ width: cell, height: cell }}
-                />
-              ),
-            )}
-        </View>
-      ))}
-    </View>
+  /*
+   * The cell array and the grid are derived from props that do not change
+   * between renders of the same window, so they are built once. A band with
+   * every month mounted would otherwise rebuild ~90 views per lane whenever
+   * Home re-rendered — the stutter that made a swipe feel uneven.
+   */
+  const cells = useMemo(
+    () => cellsFor(weeks, columnCount * ROWS, start),
+    [weeks, columnCount, start],
+  );
+
+  const grid = useMemo(
+    () => (
+      <View className="flex-row" style={{ gap }}>
+        {new Array(columnCount).fill(undefined).map((_, columnIndex) => (
+          <View
+            // Columns have no identity of their own; index is the week offset.
+            key={columnIndex}
+            className="flex-col"
+            style={{ gap }}
+          >
+            {cells
+              .slice(columnIndex * ROWS, columnIndex * ROWS + ROWS)
+              .map((entry, rowIndex) =>
+                entry ? (
+                  <View
+                    key={entry.day}
+                    testID="contribution-cell"
+                    accessible
+                    accessibilityLabel={
+                      entry.accessibilityLabel ?? `${entry.day}: ${entry.count}`
+                    }
+                    className={`${radiusClass} ${entry.golden ? 'bg-brass' : RAMP[entry.level ?? levelFor(entry.count)]}${entry.outside ? 'opacity-30' : ''}`}
+                    style={{ width: cell, height: cell }}
+                  />
+                ) : (
+                  <View
+                    key={`empty-${columnIndex}-${rowIndex}`}
+                    testID="contribution-cell"
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
+                    className={`${radiusClass} bg-transparent`}
+                    style={{ width: cell, height: cell }}
+                  />
+                ),
+              )}
+          </View>
+        ))}
+      </View>
+    ),
+    [cell, cells, columnCount, gap, radiusClass],
   );
 
   if (!monthLabel) {
@@ -265,4 +279,4 @@ export default function ContributionGraph({
       {grid}
     </View>
   );
-}
+});

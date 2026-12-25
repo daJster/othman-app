@@ -105,6 +105,46 @@ describe('MushafPage', () => {
     expect(screen.queryByTestId('ayah-overlay-backdrop')).toBeNull();
   });
 
+  /*
+   * Landscape is the big-text mode: the scan is fitted to the width and runs
+   * past the bottom of the viewport, so the reader slides it. The page must
+   * exist in a scroll view, and its width must be the whole surface — the
+   * tablet cap applies to portrait only.
+   */
+  it('fits the scan to the width and scrolls it in landscape', async () => {
+    await render(
+      <MushafPage
+        edition={EDITION}
+        page={7}
+        ayat={AYAT}
+        selectedAyahKey={null}
+        onSelectAyah={jest.fn()}
+        onBackdropPress={jest.fn()}
+      />,
+    );
+
+    await fireEvent(screen.getByTestId('mushaf-frame'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 900, height: 380 } },
+    });
+
+    await fireEvent(screen.getByTestId('mushaf-image'), 'load', {
+      nativeEvent: { source: { width: 776, height: 1053 } },
+    });
+
+    expect(screen.getByTestId('mushaf-scroll')).toBeTruthy();
+
+    const box = screen.getByTestId('mushaf-page:7').props.style;
+    const scan = screen.getByTestId('mushaf-scan').props.style;
+    const boxWidth = Array.isArray(box) ? box.flat().at(-1).width : box.width;
+    const scanHeight = Array.isArray(scan)
+      ? scan.flat().at(-1).height
+      : scan.height;
+
+    // Full width, and taller than the 380 pt viewport it is scrolled through.
+    expect(boxWidth).toBe(900);
+    expect(scanHeight).toBeGreaterThan(380);
+  });
+
   it('labels the image with its page number', async () => {
     await render(
       <MushafPage
@@ -120,6 +160,50 @@ describe('MushafPage', () => {
     expect(screen.getByTestId('mushaf-image').props.accessibilityLabel).toBe(
       'Page 7 of the mushaf',
     );
+  });
+
+  /*
+   * The overlay is a set of percentages of the scan, so the scan has to be what
+   * defines its own rectangle. The configured 412×600 frame letterboxes a
+   * 776×1053 scan and shifts every line near the top and bottom edges.
+   */
+  it('fits the scan by the ratio it reports, not the configured frame', async () => {
+    await render(
+      <MushafPage
+        edition={EDITION}
+        page={7}
+        ayat={AYAT}
+        selectedAyahKey={null}
+        onSelectAyah={jest.fn()}
+        onBackdropPress={jest.fn()}
+      />,
+    );
+
+    await fireEvent(screen.getByTestId('mushaf-image'), 'load', {
+      nativeEvent: { source: { width: 776, height: 1053 } },
+    });
+
+    const box = screen.getByTestId('mushaf-page:7').props.style;
+    const scan = screen.getByTestId('mushaf-scan').props.style;
+    const boxWidth = Array.isArray(box) ? box.flat().at(-1).width : box.width;
+    const boxHeight = Array.isArray(box)
+      ? box.flat().at(-1).height
+      : box.height;
+    const scanWidth = Array.isArray(scan)
+      ? scan.flat().at(-1).width
+      : scan.width;
+    const scanHeight = Array.isArray(scan)
+      ? scan.flat().at(-1).height
+      : scan.height;
+
+    expect(scanWidth / scanHeight).toBeCloseTo(boxWidth / boxHeight, 2);
+    // The scan is cropped, so it is the larger of the two and centred on it.
+    expect(scanWidth).toBeGreaterThan(boxWidth);
+    expect(scanHeight).toBeGreaterThan(boxHeight);
+    expect(scan.left * 2).toBeCloseTo(boxWidth - scanWidth, 0);
+    expect(scan.top * 2).toBeCloseTo(boxHeight - scanHeight, 0);
+    // The ayah box stays inside the scan's coordinate space.
+    expect(screen.getByTestId('ayah:7:0')).toBeTruthy();
   });
 
   it('shows a loading state until the scan reports that it loaded', async () => {

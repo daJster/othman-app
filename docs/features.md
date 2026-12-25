@@ -158,7 +158,7 @@ the registry is its executable form.
 | Reader            | `quran.reader`       | page       | `/reader/[page]`      | —                                     | notice                 | blocked                          |
 | Records           | `quran.records`      | page       | `/quran/records`      | rows readable, add/edit/delete hidden | notice                 | blocked                          |
 | Bookmarks         | `quran.bookmarks`    | capability | —                     | hidden                                | hidden                 | hidden                           |
-| Notes             | `quran.notes`        | capability | —                     | hidden                                | hidden                 | hidden                           |
+| Notes             | `quran.notes`        | capability | `/quran/notes`        | hidden                                | notice                 | blocked                          |
 | Meetings          | `meetings`           | area       | `/meetings`           | calendar readable, all actions hidden | notice                 | tab hidden, writes 503           |
 | Create sessions   | `meetings.create`    | capability | —                     | New session hidden                    | hidden                 | hidden                           |
 | Edit sessions     | `meetings.edit`      | capability | —                     | Edit hidden                           | hidden                 | hidden                           |

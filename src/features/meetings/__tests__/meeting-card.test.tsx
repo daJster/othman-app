@@ -1,11 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react-native';
 import { PortalHost } from '@rn-primitives/portal';
 import type { ReactElement } from 'react';
 import type { Meeting } from '@/core/types';
 import { MeetingCard } from '@/features/meetings/meeting-card';
 
 /**
- * The card is a glance: three lines, the reader's answer, and Join once the
+ * The card is a glance: two lines, the reader's answer, and Join once the
  * answer is yes. The dialog's contents are covered by `meeting-dialog.test.tsx`.
  */
 jest.mock('@/features/auth/use-session-role', () => ({
@@ -77,14 +82,16 @@ function renderCard(element: ReactElement) {
 }
 
 describe('MeetingCard', () => {
-  it('shows state, title, schedule, attendees and the answer buttons', async () => {
+  it('shows state, title, time, headcount and the answer buttons', async () => {
     await renderCard(<MeetingCard meeting={MEETING} />);
 
     expect(screen.getByText('Scheduled')).toBeTruthy();
     expect(screen.getByText('Tafsir circle')).toBeTruthy();
     expect(screen.getByText(/6:00 PM/)).toBeTruthy();
     expect(screen.getByText(/60 min/)).toBeTruthy();
-    expect(screen.getByText('2 attendees')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('meeting-headcount')).getByText('2'),
+    ).toBeTruthy();
     expect(screen.getByTestId('meeting-accept')).toBeTruthy();
     expect(screen.getByTestId('meeting-decline')).toBeTruthy();
     // The card offers only the two direct answers; the dialog adds "unknown".
@@ -137,7 +144,7 @@ describe('MeetingCard', () => {
     expect(screen.queryByTestId('meeting-accept')).toBeNull();
   });
 
-  it('collapses attendees beyond five into a counter', async () => {
+  it('shows the headcount without an avatar row', async () => {
     const crowded: Meeting = {
       ...MEETING,
       attendees: Array.from({ length: 6 }, (_, index) => ({
@@ -147,8 +154,10 @@ describe('MeetingCard', () => {
 
     await renderCard(<MeetingCard meeting={crowded} />);
 
-    expect(screen.getByText('+1')).toBeTruthy();
-    expect(screen.getByText('6 attendees')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('meeting-headcount')).getByText('6'),
+    ).toBeTruthy();
+    expect(screen.queryByText('+1')).toBeNull();
   });
 
   it('does not offer answers or Join on a session that has ended', async () => {
@@ -169,6 +178,41 @@ describe('MeetingCard', () => {
     expect(screen.getByText('Canceled')).toBeTruthy();
     expect(screen.queryByText('Join')).toBeNull();
     expect(screen.queryByTestId('meeting-accept')).toBeNull();
+  });
+
+  it('uses the panel radius on the card shell and surface', async () => {
+    await renderCard(<MeetingCard meeting={MEETING} />);
+
+    const shell = screen.getByTestId('meeting-card');
+    const surface = screen.getByTestId('meeting-card-surface');
+
+    expect(shell.props.className).toContain('rounded-panel');
+    expect(shell.props.className).not.toContain('rounded-card');
+    expect(surface.props.className).toContain('rounded-panel');
+  });
+
+  it.each([
+    ['now', 'bg-success'],
+    ['soon', 'bg-warning'],
+    ['scheduled', 'bg-info'],
+    ['past', 'bg-muted-foreground/35'],
+    ['canceled', 'bg-destructive/70'],
+  ] as const)('draws a %s status rail in %s', async (status, railClass) => {
+    await renderCard(<MeetingCard meeting={{ ...MEETING, status }} />);
+
+    const rail = screen.getByTestId(`meeting-status-rail:${status}`, {
+      includeHiddenElements: true,
+    });
+    expect(rail.props.className).toContain(railClass);
+    expect(rail.props.className).toContain('w-1');
+    expect(rail.props.className).toContain('rounded-full');
+    expect(rail.props.accessibilityElementsHidden).toBe(true);
+  });
+
+  it('renders the soon state with the warning tone', async () => {
+    await renderCard(<MeetingCard meeting={{ ...MEETING, status: 'soon' }} />);
+
+    expect(screen.getByText('Soon').props.className).toContain('text-warning');
   });
 
   it('names the live and near states beside the title', async () => {

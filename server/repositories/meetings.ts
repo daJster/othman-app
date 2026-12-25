@@ -30,9 +30,19 @@ type MeetingRow = {
   organizer_ar: string | null;
   location: string;
   location_ar: string | null;
+  group_id: string | null;
+  group_name: string | null;
+  group_name_ar: string | null;
   created_at: string;
   updated_at: string;
 };
+
+/** The join that gives a meeting its group label without a second read. */
+const SELECT_MEETING = `
+  SELECT meetings.*, groups.name AS group_name, groups.name_ar AS group_name_ar
+  FROM meetings
+  LEFT JOIN groups ON groups.id = meetings.group_id
+`;
 
 type AttendeeRow = {
   meeting_id: number;
@@ -57,6 +67,7 @@ export type MeetingInput = {
   organizerAr?: string | null;
   location?: string;
   locationAr?: string | null;
+  groupId?: string | null;
   attendees?: AttendeeInput[];
 };
 
@@ -162,6 +173,9 @@ export function createMeetingsRepository(db: DatabaseSync) {
       ...(row.organizer_ar ? { organizerAr: row.organizer_ar } : {}),
       location: row.location,
       ...(row.location_ar ? { locationAr: row.location_ar } : {}),
+      groupId: row.group_id,
+      ...(row.group_name ? { groupName: row.group_name } : {}),
+      ...(row.group_name_ar ? { groupNameAr: row.group_name_ar } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -169,8 +183,9 @@ export function createMeetingsRepository(db: DatabaseSync) {
 
   const repo = {
     get(id: number): MeetingRecord | null {
-      const row = db.prepare('SELECT * FROM meetings WHERE id = ?').get(id) as
-        MeetingRow | undefined;
+      const row = db
+        .prepare(`${SELECT_MEETING} WHERE meetings.id = ?`)
+        .get(id) as MeetingRow | undefined;
 
       return row ? toMeeting(row) : null;
     },
@@ -183,26 +198,40 @@ export function createMeetingsRepository(db: DatabaseSync) {
       offset: number;
       /** Only meetings this user is an attendee of. Omit for the admin view. */
       attendeeUid?: string;
+      /** Only meetings owned by these groups. Omit for the unfiltered view. */
+      groupIds?: string[];
+      /** Only meetings owned by this group. Omit for the unfiltered view. */
+      groupId?: string;
     }): { rows: MeetingRecord[]; total: number } {
       const clauses: string[] = [];
       const values: (string | number)[] = [];
 
       if (options.date) {
-        clauses.push('date = ?');
+        clauses.push('meetings.date = ?');
         values.push(options.date);
       }
       if (options.from) {
-        clauses.push('date >= ?');
+        clauses.push('meetings.date >= ?');
         values.push(options.from);
       }
       if (options.to) {
-        clauses.push('date <= ?');
+        clauses.push('meetings.date <= ?');
         values.push(options.to);
       }
+      if (options.groupId) {
+        clauses.push('meetings.group_id = ?');
+        values.push(options.groupId);
+      }
+      if (options.groupIds && options.groupIds.length > 0) {
+        clauses.push(
+          `meetings.group_id IN (${options.groupIds.map(() => '?').join(', ')})`,
+        );
+        values.push(...options.groupIds);
+      }
       if (options.attendeeUid) {
-        // Membership is the definition of "my meeting": the row exists because
-        // an admin invited this user or the user answered an invitation. The
-        // indexed subquery keeps `total` and the page in the same scope.
+        // A reader without a group keeps the invitation definition of "my
+        // meeting". A group member is scoped by `groupId` above instead, so
+        // the cohort's whole schedule is visible.
         clauses.push(
           `EXISTS (
              SELECT 1 FROM meeting_attendees attendee
@@ -221,8 +250,8 @@ export function createMeetingsRepository(db: DatabaseSync) {
 
       const rows = db
         .prepare(
-          `SELECT * FROM meetings ${where}
-           ORDER BY date ASC, time ASC
+          `${SELECT_MEETING} ${where}
+           ORDER BY meetings.date ASC, meetings.time ASC
            LIMIT ? OFFSET ?`,
         )
         .all(...values, options.limit, options.offset) as MeetingRow[];
@@ -243,8 +272,8 @@ export function createMeetingsRepository(db: DatabaseSync) {
           `INSERT INTO meetings (
              title, title_ar, description, description_ar, date, time,
              duration_minutes, meet_link, canceled, organizer, organizer_ar,
-             location, location_ar, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             location, location_ar, group_id, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.title,
@@ -260,6 +289,7 @@ export function createMeetingsRepository(db: DatabaseSync) {
           input.organizerAr ?? null,
           input.location ?? '',
           input.locationAr ?? null,
+          input.groupId ?? null,
           now,
           now,
         );
@@ -310,6 +340,7 @@ export function createMeetingsRepository(db: DatabaseSync) {
       }
       if (patch.location !== undefined) push('location', patch.location);
       if (patch.locationAr !== undefined) push('location_ar', patch.locationAr);
+      if (patch.groupId !== undefined) push('group_id', patch.groupId);
 
       if (assignments.length > 0) {
         push('updated_at', new Date().toISOString());

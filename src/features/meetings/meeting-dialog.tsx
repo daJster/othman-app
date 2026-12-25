@@ -131,6 +131,17 @@ export function MeetingDetails({
         <Text variant="caption" tone="muted">
           {duration}
         </Text>
+
+        {meeting.groupName || meeting.groupNameAr ? (
+          <View className="flex-row items-center gap-1.5">
+            <Icon name="users" size={13} tone="muted" />
+            <Text variant="caption" tone="muted">
+              {language === 'ar'
+                ? (meeting.groupNameAr ?? meeting.groupName)
+                : meeting.groupName}
+            </Text>
+          </View>
+        ) : null}
       </DialogHeader>
 
       <MeetingResponseEditor

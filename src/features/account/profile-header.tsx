@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Platform, View } from 'react-native';
-import type { AccountData } from '@/core/types';
+import type { AccountData, Group } from '@/core/types';
+import { useDirection } from '@/i18n';
 import { Avatar } from '@/ui/avatar';
 import { Badge } from '@/ui/badge';
 import { Button } from '@/ui/button';
@@ -33,6 +34,8 @@ import { roleLabelKey } from './role-label';
  */
 export type ProfileHeaderProps = {
   account: AccountData;
+  /** The member's groups; omitted when the backend has none for them. */
+  groups?: readonly Group[];
   /** Omitted when `account.edit` is switched off: the header then has no action. */
   onEdit?: () => void;
   onDetails: () => void;
@@ -40,10 +43,12 @@ export type ProfileHeaderProps = {
 
 export function ProfileHeader({
   account,
+  groups = [],
   onEdit,
   onDetails,
 }: ProfileHeaderProps) {
   const { t } = useTranslation();
+  const { language } = useDirection();
 
   return (
     <View
@@ -97,6 +102,29 @@ export function ProfileHeader({
           label={t(roleLabelKey(account.role))}
           className="mt-1 self-start"
         />
+
+        {groups.length > 0 ? (
+          <View className="mt-1 gap-1">
+            {groups.map((group) => (
+              <View
+                key={group.id}
+                className="flex-row flex-wrap items-center gap-1.5"
+                testID={`account-group:${group.id}`}
+              >
+                <Icon name="users" size={13} tone="muted" />
+                <Text variant="caption" tone="muted">
+                  {`${language === 'ar' ? (group.nameAr ?? group.name) : group.name} · ${t(
+                    group.role === 'leader'
+                      ? 'account.group.leader'
+                      : 'account.group.member',
+                  )} · ${t('account.group.memberCount', {
+                    count: group.memberCount,
+                  })}`}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Pressable>
 
       {onEdit ? (

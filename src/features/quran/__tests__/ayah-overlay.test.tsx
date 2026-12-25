@@ -61,12 +61,20 @@ describe('AyahOverlay', () => {
   });
 
   it('clears the selection when the margin is pressed', async () => {
-    const { onBackdropPress, onSelectAyah } = await renderOverlay();
+    const { onBackdropPress, onSelectAyah } = await renderOverlay({
+      selectedAyahKey: '1',
+    });
 
     await fireEvent.press(screen.getByTestId('ayah-overlay-backdrop'));
 
     expect(onBackdropPress).toHaveBeenCalledTimes(1);
     expect(onSelectAyah).not.toHaveBeenCalled();
+  });
+
+  it('has no backdrop button when no ayah is selected', async () => {
+    await renderOverlay({ selectedAyahKey: null });
+
+    expect(screen.queryByTestId('ayah-overlay-backdrop')).toBeNull();
   });
 
   it('marks every box of the selected ayah as selected', async () => {

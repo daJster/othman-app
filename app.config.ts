@@ -14,7 +14,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'othman',
   slug: 'kuttab-othman',
   version: '1.0.0',
-  orientation: 'portrait',
+  /*
+   * Rotation is allowed at the manifest level because the Quran reader needs
+   * landscape (a bigger scan, read by sliding up and down). Every other surface
+   * is locked back to portrait at runtime by `applyReaderOrientation`; a
+   * portrait-only manifest could not be re-opened for one screen.
+   */
+  orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'othman',
   userInterfaceStyle: 'automatic',
@@ -46,11 +52,22 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   web: {
     bundler: 'metro',
-    output: 'static',
+    /*
+     * `static` is the production contract (`npm run build:web` emits one HTML
+     * file per route). In development it also starts Expo's SSR `router-server`,
+     * which doubles the module graph; on Windows that push, combined with a
+     * native dev client, is enough to exhaust the file-handle limit (`EMFILE`)
+     * after a long hot-reload session. The dev server therefore serves a
+     * single-page bundle and production keeps static rendering.
+     */
+    output: process.env.EXPO_WEB_OUTPUT === 'single' ? 'single' : 'static',
     favicon: './assets/images/favicon.png',
   },
   plugins: [
     'expo-router',
+    // Lets the app, not the Android theme, paint the status/navigation bar
+    // areas. See the plugin for the contrast scrim this removes.
+    './plugins/with-system-bars.js',
     // Playback only: the home hero film and nothing else. Picture-in-picture
     // and background playback stay off — the film is decorative and must never
     // outlive its panel.

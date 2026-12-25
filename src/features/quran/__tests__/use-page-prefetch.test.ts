@@ -55,10 +55,14 @@ describe('usePagePrefetch', () => {
     });
 
     expect(prefetchedUrls()).toEqual([
+      'https://cdn.test/1/pages/096.png',
+      'https://cdn.test/1/pages/097.png',
       'https://cdn.test/1/pages/098.png',
       'https://cdn.test/1/pages/099.png',
       'https://cdn.test/1/pages/101.png',
       'https://cdn.test/1/pages/102.png',
+      'https://cdn.test/1/pages/103.png',
+      'https://cdn.test/1/pages/104.png',
     ]);
     expect(prefetch).toHaveBeenCalledWith(expect.any(Array), 'memory-disk');
   });
@@ -73,6 +77,8 @@ describe('usePagePrefetch', () => {
     expect(prefetchedUrls()).toEqual([
       'https://cdn.test/1/pages/002.png',
       'https://cdn.test/1/pages/003.png',
+      'https://cdn.test/1/pages/004.png',
+      'https://cdn.test/1/pages/005.png',
     ]);
   });
 
@@ -107,10 +113,14 @@ describe('usePagePrefetch', () => {
 
     expect(prefetch).toHaveBeenCalledTimes(1);
     expect(prefetchedUrls()).toEqual([
+      'https://cdn.test/1/pages/008.png',
+      'https://cdn.test/1/pages/009.png',
       'https://cdn.test/1/pages/010.png',
       'https://cdn.test/1/pages/011.png',
       'https://cdn.test/1/pages/013.png',
       'https://cdn.test/1/pages/014.png',
+      'https://cdn.test/1/pages/015.png',
+      'https://cdn.test/1/pages/016.png',
     ]);
   });
 

@@ -22,69 +22,44 @@ import { ThemedBottomSheet } from '@/ui/themed-bottom-sheet';
  * line on a name the reader already knows. The sheet opens straight onto its
  * destinations.
  *
+ * Selection actions are not here. Listen, Tafsir and Notes belong to one ayah,
+ * so they live in `AyahActionsBubble` under the header while that ayah is
+ * selected. The drawer is only for choices about the reader as a whole.
+ *
  * Theme is not here: day/night is a one-tap control in the header, and the
  * three-way choice (including "follow the system") lives on Account. The menu
  * is the only place that lists every destination; the header and footer expose
  * the two most-used ones directly, so nothing is more than one tap away.
  */
-export type ReaderMenuAction =
-  | 'surah'
-  | 'edition'
-  | 'read'
-  | 'tafsir'
-  | 'notes'
-  | 'audio'
-  | 'records'
-  | 'share';
+export type ReaderMenuAction = 'surah' | 'edition' | 'records' | 'share';
 
 const ACTIONS: readonly {
   id: ReaderMenuAction;
   labelKey:
     | 'reader.menuSurah'
     | 'reader.menuMushaf'
-    | 'reader.menuRead'
-    | 'reader.menuTafsir'
-    | 'reader.menuNotes'
-    | 'reader.menuAudio'
     | 'reader.menuRecords'
     | 'reader.menuShare';
   icon: IconName;
 }[] = [
   { id: 'surah', labelKey: 'reader.menuSurah', icon: 'book-open' },
   { id: 'edition', labelKey: 'reader.menuMushaf', icon: 'layers' },
-  { id: 'read', labelKey: 'reader.menuRead', icon: 'file-text' },
-  { id: 'tafsir', labelKey: 'reader.menuTafsir', icon: 'search' },
-  { id: 'notes', labelKey: 'reader.menuNotes', icon: 'pencil' },
-  { id: 'audio', labelKey: 'reader.menuAudio', icon: 'volume' },
   { id: 'records', labelKey: 'reader.menuRecords', icon: 'bookmark' },
   { id: 'share', labelKey: 'reader.menuShare', icon: 'external-link' },
 ];
 
 export type ReaderMenuSheetProps = {
   isPresented: boolean;
-  /** Selected ayah exists; content/audio destinations need one. */
-  hasSelection: boolean;
   onDismiss: () => void;
   onSelect: (action: ReaderMenuAction) => void;
 };
 
-const SELECTION_ACTIONS: ReadonlySet<ReaderMenuAction> = new Set([
-  'read',
-  'tafsir',
-  'notes',
-  'audio',
-]);
-
 export function ReaderMenuSheet({
   isPresented,
-  hasSelection,
   onDismiss,
   onSelect,
 }: ReaderMenuSheetProps) {
   const { t } = useTranslation();
-  const actions = hasSelection
-    ? ACTIONS
-    : ACTIONS.filter((action) => !SELECTION_ACTIONS.has(action.id));
 
   return (
     <ThemedBottomSheet
@@ -94,7 +69,7 @@ export function ReaderMenuSheet({
     >
       <NativeSheetContent>
         <View className="gap-2">
-          {actions.map((action) => (
+          {ACTIONS.map((action) => (
             <Pressable
               key={action.id}
               className="flex-row items-center gap-3 rounded-chip px-3 py-3 active:bg-accent"

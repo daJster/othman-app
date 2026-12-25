@@ -1,10 +1,11 @@
 import { ThemedBottomSheet } from '@/ui/themed-bottom-sheet';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FlatList, View } from 'react-native';
+import { View } from 'react-native';
 import type { SurahMetadata } from '@/core/types';
 import { useDirection } from '@/i18n';
 import { Input } from '@/ui/input';
+import { KeyboardAwareScrollView } from '@/ui/keyboard';
 import { NativeSheetContent } from '@/ui/native-sheet-content';
 import { Pressable } from '@/ui/pressable';
 import { SheetHeader } from '@/ui/sheet-header';
@@ -16,9 +17,15 @@ import { RevelationMark } from './revelation-mark';
 /**
  * Searchable surah picker.
  *
- * `FlatList`, not `@expo/ui` `List`: the native grouped list is a settings
- * surface that renders every row, and 114 searchable rows is exactly the case
- * a virtualized list exists for (this is also what D5 specifies).
+ * Not `@expo/ui` `List`: the native grouped list is a settings surface with its
+ * own row chrome, and this needs one searchable, selectable column.
+ *
+ * The rows are rendered eagerly inside one `KeyboardAwareScrollView` rather
+ * than by a `FlatList`. The sheet has to be a single bounded scroll view for the
+ * keyboard (see the note at the scroll view), and a virtualized list nested in a
+ * scroll view renders only its first window — the rest of the list would simply
+ * not exist on screen. 114 lightweight rows are cheap enough to mount at once,
+ * and the search narrows them as the reader types.
  *
  * The sheet stays mounted and is opened by `isPresented` so the platform can
  * animate it; the query is cleared on dismiss so a reopened picker starts from
@@ -66,10 +73,22 @@ export function SurahPickerSheet({
     <ThemedBottomSheet
       isPresented={isPresented}
       onDismiss={dismiss}
+      /*
+       * Full height on purpose. Left unsnapped, the Material sheet opens at its
+       * partial (half-screen) state, which put the search field exactly where the
+       * keyboard opens. Full height puts the field at the top of the screen, and
+       * makes the list the thing the keyboard covers — not the field.
+       */
+      snapPoints={['full']}
       testID="surah-picker-sheet"
     >
       <NativeSheetContent>
-        <View className="gap-3">
+        <KeyboardAwareScrollView
+          className="flex-1"
+          contentContainerClassName="gap-3 pb-6"
+          keyboardShouldPersistTaps="handled"
+          bottomOffset={16}
+        >
           <SheetHeader
             title={t('reader.surahPickerTitle')}
             onClose={dismiss}
@@ -91,61 +110,55 @@ export function SurahPickerSheet({
               {t('reader.noSurahsFound')}
             </Text>
           ) : (
-            <FlatList
-              className="h-80"
-              data={rows}
-              keyExtractor={(item) => String(item.number)}
-              keyboardShouldPersistTaps="handled"
-              initialNumToRender={16}
-              renderItem={({ item }) => {
-                const selected = item.number === currentSurah;
+            rows.map((item) => {
+              const selected = item.number === currentSurah;
 
-                return (
-                  <Pressable
-                    className={
-                      selected
-                        ? 'flex-row items-center gap-3 rounded-chip bg-accent px-3 py-2'
-                        : 'flex-row items-center gap-3 rounded-chip px-3 py-2'
-                    }
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={`${formatReaderNumber(
-                      item.number,
-                      language,
-                    )} ${language === 'ar' ? item.name : item.nameEnglish}`}
-                    onPress={() => select(item.number)}
-                    testID={`surah-row:${item.number}`}
+              return (
+                <Pressable
+                  key={item.number}
+                  className={
+                    selected
+                      ? 'flex-row items-center gap-3 rounded-chip bg-accent px-3 py-2'
+                      : 'flex-row items-center gap-3 rounded-chip px-3 py-2'
+                  }
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${formatReaderNumber(
+                    item.number,
+                    language,
+                  )} ${language === 'ar' ? item.name : item.nameEnglish}`}
+                  onPress={() => select(item.number)}
+                  testID={`surah-row:${item.number}`}
+                >
+                  <Text
+                    variant="caption"
+                    tone="muted"
+                    className="w-8 tabular-nums"
+                    align="end"
                   >
-                    <Text
-                      variant="caption"
-                      tone="muted"
-                      className="w-8 tabular-nums"
-                      align="end"
-                    >
-                      {formatReaderNumber(item.number, language)}
+                    {formatReaderNumber(item.number, language)}
+                  </Text>
+                  <View className="min-w-0 flex-1">
+                    <Text variant="label" family="arabic" numberOfLines={1}>
+                      {item.name}
                     </Text>
-                    <View className="min-w-0 flex-1">
-                      <Text variant="label" family="arabic" numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text variant="caption" tone="muted" numberOfLines={1}>
-                        {item.nameEnglish}
-                      </Text>
-                    </View>
-                    <View className="flex-row items-center gap-2">
-                      <RevelationMark location={item.location} />
-                      <Text variant="caption" tone="muted">
-                        {t('reader.ayahCount', {
-                          count: formatReaderNumber(item.ayahCount, language),
-                        })}
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              }}
-            />
+                    <Text variant="caption" tone="muted" numberOfLines={1}>
+                      {item.nameEnglish}
+                    </Text>
+                  </View>
+                  <View className="flex-row items-center gap-2">
+                    <RevelationMark location={item.location} />
+                    <Text variant="caption" tone="muted">
+                      {t('reader.ayahCount', {
+                        count: formatReaderNumber(item.ayahCount, language),
+                      })}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })
           )}
-        </View>
+        </KeyboardAwareScrollView>
       </NativeSheetContent>
     </ThemedBottomSheet>
   );

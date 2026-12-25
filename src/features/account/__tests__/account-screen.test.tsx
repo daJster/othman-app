@@ -145,14 +145,25 @@ describe('AccountScreen', () => {
     ).toBeNull();
   });
 
-  it('opens the edit sheet and about', async () => {
+  it('opens the panel in edit mode instead of navigating', async () => {
     await renderScreen();
     await waitFor(() =>
       expect(screen.getByText('Othman Al-Farsi')).toBeTruthy(),
     );
 
     await fireEvent.press(screen.getByTestId('account-edit-button'));
-    expect(mockPush).toHaveBeenCalledWith('/account/edit');
+
+    // Native opens the same panel the facts live in — no route change.
+    expect(screen.getByTestId('account-details-drawer')).toBeTruthy();
+    expect(screen.getByTestId('account-name-input')).toBeTruthy();
+    expect(mockPush).not.toHaveBeenCalledWith('/account/edit');
+  });
+
+  it('opens about from the settings rows', async () => {
+    await renderScreen();
+    await waitFor(() =>
+      expect(screen.getByText('Othman Al-Farsi')).toBeTruthy(),
+    );
 
     await fireEvent.press(screen.getByTestId('account-about-row'));
     expect(mockPush).toHaveBeenCalledWith('/about');
@@ -171,6 +182,23 @@ describe('AccountScreen', () => {
     expect(screen.getByText('Profile')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('account-details-close'));
+  });
+
+  it('turns a tapped fact into the field that changes it', async () => {
+    await renderScreen();
+    await waitFor(() =>
+      expect(screen.getByText('Othman Al-Farsi')).toBeTruthy(),
+    );
+
+    await fireEvent.press(screen.getAllByLabelText('View details')[0]!);
+    await fireEvent.press(screen.getByTestId('profile-row-phone'));
+
+    // Same panel, edit mode, on the row that was tapped.
+    expect(screen.getByTestId('account-details-drawer')).toBeTruthy();
+    expect(screen.getByTestId('account-phone-input')).toHaveDisplayValue(
+      '+212612345678',
+    );
+    expect(screen.queryByTestId('profile-row-phone')).toBeNull();
   });
 
   it('saves feedback from the feedback dialog', async () => {

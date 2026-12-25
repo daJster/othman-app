@@ -1,6 +1,7 @@
 import { accountFunctions } from './accounts.ts';
 import { authFunctions } from './auth.ts';
 import { featureFunctions } from './features.ts';
+import { groupFunctions } from './groups.ts';
 import { meetingFunctions } from './meetings.ts';
 import { noticeFunctions } from './notices.ts';
 import { quranFunctions } from './quran.ts';
@@ -22,6 +23,7 @@ export function createFunctionRegistry(): FunctionRegistry {
   return {
     ...authFunctions,
     ...accountFunctions,
+    ...groupFunctions,
     ...meetingFunctions,
     ...noticeFunctions,
     ...quranFunctions,

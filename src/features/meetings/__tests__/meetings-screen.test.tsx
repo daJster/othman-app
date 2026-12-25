@@ -138,7 +138,7 @@ describe('MeetingsScreen', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('asks for the day the calendar was moved to', async () => {
+  it('asks for the day picked from the month behind the toggle', async () => {
     given({ status: 'pending' });
 
     await render(<MeetingsScreen />);
@@ -146,12 +146,18 @@ describe('MeetingsScreen', () => {
     const today = formatDateKey(new Date());
     expect(mockUseMeetingsByDate).toHaveBeenLastCalledWith(today);
 
+    // The week is the page's default calendar; the month is one press away.
+    expect(screen.getByTestId('meeting-week-strip')).toBeTruthy();
+
     // The grid always contains today, so tomorrow is always a cell it renders
     // — no dependency on which month the test happens to run in.
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     const tomorrowKey = formatDateKey(tomorrow);
 
+    expect(screen.queryByTestId(`calendar-day:${tomorrowKey}`)).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('meeting-calendar-toggle'));
     await fireEvent.press(screen.getByTestId(`calendar-day:${tomorrowKey}`));
 
     expect(mockUseMeetingsByDate).toHaveBeenLastCalledWith(tomorrowKey);

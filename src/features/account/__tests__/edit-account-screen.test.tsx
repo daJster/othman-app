@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { PortalHost } from '@rn-primitives/portal';
 import { SafeAreaProvider, type Metrics } from 'react-native-safe-area-context';
 import type { AccountData, AuthUser } from '@/core/types';
 import EditAccountScreen from '@/app/account/edit';
@@ -103,6 +104,9 @@ async function renderSheet(account: AccountData = ACCOUNT) {
     <SafeAreaProvider initialMetrics={TEST_METRICS}>
       <TestProviders client={client} service={auth}>
         <EditAccountScreen />
+        {/* The app root always mounts a portal host; the discard dialog lives
+            in one, so the test tree needs it too. */}
+        <PortalHost />
       </TestProviders>
     </SafeAreaProvider>,
   );
@@ -136,7 +140,6 @@ describe('EditAccountScreen', () => {
       screen.getByRole('heading', { name: 'Edit profile' }),
     ).toHaveTextContent('Edit profile');
     expect(screen.getByLabelText('Display name')).toBeTruthy();
-    expect(screen.getByLabelText('Email')).toBeTruthy();
     expect(screen.getByLabelText('Phone number')).toBeTruthy();
     expect(screen.getByTestId('account-name-input')).toHaveDisplayValue(
       'Othman Al-Farsi',
@@ -144,10 +147,12 @@ describe('EditAccountScreen', () => {
     expect(screen.getByTestId('account-phone-input')).toHaveDisplayValue(
       '+212612345678',
     );
-    expect(screen.getByTestId('account-email-input')).toHaveDisplayValue(
-      'othman@kuttab.test',
-    );
+    // The email is a fact, not a field: it stands in the order with the note
+    // that says why it cannot be changed.
+    expect(screen.getByText('othman@kuttab.test')).toBeTruthy();
+    expect(screen.getByText('Email cannot be changed.')).toBeTruthy();
     expect(screen.getByTestId('account-edit-save')).toBeDisabled();
+    expect(screen.getByText('No changes yet')).toBeTruthy();
   });
 
   it('saves only the changed name, then closes the sheet', async () => {
@@ -232,7 +237,7 @@ describe('EditAccountScreen', () => {
     );
   });
 
-  it('discards the draft on Cancel without writing', async () => {
+  it('asks before discarding a dirty draft on Cancel', async () => {
     client = await renderSheet();
 
     await fireEvent.changeText(
@@ -240,6 +245,21 @@ describe('EditAccountScreen', () => {
       'Discarded',
     );
     await fireEvent.press(screen.getByTestId('account-edit-cancel'));
+
+    // Nothing leaves until the choice is made.
+    expect(screen.getByText('Discard changes?')).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(service.update).not.toHaveBeenCalled();
+
+    // Keeping the draft returns to the form with the text intact.
+    await fireEvent.press(screen.getByTestId('profile-keep-editing'));
+    expect(screen.queryByText('Discard changes?')).toBeNull();
+    expect(screen.getByTestId('account-name-input')).toHaveDisplayValue(
+      'Discarded',
+    );
+
+    await fireEvent.press(screen.getByTestId('account-edit-cancel'));
+    await fireEvent.press(screen.getByTestId('profile-discard'));
 
     expect(service.update).not.toHaveBeenCalled();
     expect(mockBack).toHaveBeenCalledTimes(1);

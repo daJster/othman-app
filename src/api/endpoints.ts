@@ -1,5 +1,5 @@
 import type { AccountProfile } from '@/core/domain/account/merge-profile';
-import type { QuranNote } from '@/core/domain/notes/notes';
+import type { NoteReaction, QuranNote } from '@/core/domain/notes/notes';
 import type { PracticeEntry } from '@/core/domain/practice/practice';
 import type { SurahProgress } from '@/core/domain/progress/surah-progress';
 import type {
@@ -12,6 +12,7 @@ import type {
   ContentType,
   DateKey,
   EditionBboxes,
+  Group,
   Meeting,
   QuranEdition,
   SurahInfoSection,
@@ -39,6 +40,7 @@ import {
 } from '@/platform/backend';
 import { circleService, type CircleItem } from '@/services/circle';
 import { configService } from '@/services/config';
+import { groupsService } from '@/services/groups';
 import { meetingsService } from '@/services/meetings';
 import {
   noticesService,
@@ -365,6 +367,22 @@ export const api = {
     }),
   },
 
+  /* ── groups (mock backend) ─────────────────────────────────────────── */
+
+  groups: {
+    /**
+     * The signed-in reader's groups. The service is backed by the local server
+     * in this pass; `useMyGroups` owns the enabled check so this endpoint is not
+     * data-source-specific.
+     */
+    mine: query<NoParams, Group[]>({
+      id: 'groups.mine',
+      policy: 'session',
+      key: () => queryKeys.groups.mine,
+      run: (_params, context) => groupsService.mine(context),
+    }),
+  },
+
   /* ── notes (local, with an optional mock-server mirror) ───────────── */
 
   notes: {
@@ -374,16 +392,26 @@ export const api = {
      * under account B's key.
      */
     byAyah: query<
-      { namespace: string; absoluteNumber: number | null },
+      {
+        namespace: string;
+        scope: 'personal' | 'shared';
+        groupId: string | null;
+        absoluteNumber: number | null;
+      },
       QuranNote[]
     >({
       id: 'notes.byAyah',
       policy: 'default',
-      key: ({ namespace, absoluteNumber }) =>
-        queryKeys.notes.byAyah(namespace, absoluteNumber ?? 0),
+      key: ({ namespace, scope, groupId, absoluteNumber }) =>
+        queryKeys.notes.byAyah(namespace, scope, groupId, absoluteNumber ?? 0),
       ready: ({ absoluteNumber }) => absoluteNumber !== null,
-      run: async ({ namespace, absoluteNumber }, context) => {
-        const notes = await notesService.list(namespace, context);
+      run: async ({ namespace, scope, groupId, absoluteNumber }, context) => {
+        const notes = await notesService.list(
+          namespace,
+          scope,
+          groupId,
+          context,
+        );
 
         return notes.filter(
           (note) => note.ayah.absoluteNumber === absoluteNumber,
@@ -395,7 +423,92 @@ export const api = {
       id: 'notes.save',
       run: ({ namespace, note }) => notesService.save(namespace, note),
       invalidates: ({ namespace, note }) => [
-        queryKeys.notes.byAyah(namespace, note.ayah.absoluteNumber),
+        queryKeys.notes.byAyah(
+          namespace,
+          note.scope,
+          note.groupId,
+          note.ayah.absoluteNumber,
+        ),
+      ],
+    }),
+
+    /**
+     * Text edit, author only. `scope`/`groupId`/`absoluteNumber` identify the
+     * list to invalidate; the note itself is read back from the service.
+     */
+    update: mutation<
+      {
+        namespace: string;
+        scope: 'personal' | 'shared';
+        groupId: string | null;
+        absoluteNumber: number;
+        id: string;
+        text: string;
+      },
+      QuranNote
+    >({
+      id: 'notes.update',
+      run: ({ namespace, id, text }) =>
+        notesService.update(namespace, id, text),
+      invalidates: ({ namespace, scope, groupId, absoluteNumber }) => [
+        queryKeys.notes.byAyah(namespace, scope, groupId, absoluteNumber),
+      ],
+    }),
+
+    remove: mutation<
+      {
+        namespace: string;
+        scope: 'personal' | 'shared';
+        groupId: string | null;
+        absoluteNumber: number;
+        id: string;
+      },
+      void
+    >({
+      id: 'notes.remove',
+      run: ({ namespace, id }) => notesService.remove(namespace, id),
+      invalidates: ({ namespace, scope, groupId, absoluteNumber }) => [
+        queryKeys.notes.byAyah(namespace, scope, groupId, absoluteNumber),
+      ],
+    }),
+
+    /** Leader moderation: hide or restore a shared note. */
+    hide: mutation<
+      {
+        namespace: string;
+        scope: 'personal' | 'shared';
+        groupId: string | null;
+        absoluteNumber: number;
+        id: string;
+        hidden: boolean;
+      },
+      QuranNote
+    >({
+      id: 'notes.hide',
+      run: ({ namespace, id, hidden }) =>
+        notesService.setHidden(namespace, id, hidden),
+      invalidates: ({ namespace, scope, groupId, absoluteNumber }) => [
+        queryKeys.notes.byAyah(namespace, scope, groupId, absoluteNumber),
+      ],
+    }),
+
+    /** Sets, replaces or clears the reader reaction on a visible note. */
+    react: mutation<
+      {
+        namespace: string;
+        scope: 'personal' | 'shared';
+        groupId: string | null;
+        absoluteNumber: number;
+        id: string;
+        reaction: NoteReaction | null;
+      },
+      QuranNote
+    >({
+      id: 'notes.react',
+      run: ({ namespace, id, reaction }) =>
+        notesService.react(namespace, id, reaction),
+      invalidates: ({ namespace, scope, groupId, absoluteNumber }) => [
+        queryKeys.notes.byAyah(namespace, scope, groupId, absoluteNumber),
       ],
     }),
   },
@@ -761,7 +874,7 @@ export const api = {
         key: ({ absoluteNumber }) =>
           queryKeys.backend.quran.notes(absoluteNumber),
         run: ({ absoluteNumber }, context) =>
-          backendClient.listNotes(absoluteNumber, context),
+          backendClient.listNotes({ absoluteNumber }, context),
         demo: true,
       }),
 

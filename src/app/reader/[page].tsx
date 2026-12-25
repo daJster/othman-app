@@ -1,11 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { useTranslation } from 'react-i18next';
-import { notesNamespace } from '@/core/domain/notes/notes';
 import { ReaderLinkError } from '@/features/quran/components/reader-link-error';
 import { parseQuranLink } from '@/features/quran/links';
 import { ReaderScreen } from '@/features/quran/reader-screen';
-import { useAuth } from '@/providers/auth-provider';
 
 /**
  * Reader route.
@@ -27,7 +25,6 @@ import { useAuth } from '@/providers/auth-provider';
  */
 export default function ReaderRoute() {
   const { t } = useTranslation();
-  const { user } = useAuth();
   const params = useLocalSearchParams<{
     page?: string;
     surah?: string;
@@ -59,7 +56,6 @@ export default function ReaderRoute() {
         initialPage={position.page}
         initialSurah={position.surah}
         initialAyah={position.ayah}
-        notesNamespace={notesNamespace(user?.uid)}
       />
     </>
   );

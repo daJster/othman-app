@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import type { Day as WeekDay } from 'date-fns';
+import { View } from 'react-native';
 import {
   type Activity,
   ContributionGraph,
@@ -48,6 +49,8 @@ export type ActivityGridProps = {
   cellSize: number;
   /** First day of the week column. */
   weekStart?: SpanActivity['weekStart'];
+  /** Only the active window in the band carries `quran-activity-window`. */
+  testID?: string;
 };
 
 /**
@@ -63,6 +66,7 @@ export function ActivityGrid({
   columns,
   cellSize,
   weekStart = 1,
+  testID,
 }: ActivityGridProps) {
   const { language } = useDirection();
 
@@ -86,26 +90,28 @@ export function ActivityGrid({
   if (data.length === 0) return null;
 
   return (
-    <ContributionGraph
-      blockMargin={6}
-      blockRadius={5}
-      blockSize={cellSize}
-      className="max-w-none"
-      data={data}
-      fontSize={12}
-      weekStart={weekStart as WeekDay}
-    >
-      <ContributionGraphCalendar hideMonthLabels className="overflow-visible">
-        {({ activity, dayIndex, weekIndex }) => (
-          <ContributionGraphBlock
-            activity={activity}
-            aria-label={`${formatDayLabel(activity.date, language)}: ${activity.count}`}
-            className={`${CELL_CLASS}${meta.get(activity.date)?.golden ? 'activity-cell-golden' : ''}${meta.get(activity.date)?.outside ? 'opacity-30' : ''}`}
-            dayIndex={dayIndex}
-            weekIndex={weekIndex}
-          />
-        )}
-      </ContributionGraphCalendar>
-    </ContributionGraph>
+    <View testID={testID}>
+      <ContributionGraph
+        blockMargin={6}
+        blockRadius={5}
+        blockSize={cellSize}
+        className="max-w-none"
+        data={data}
+        fontSize={12}
+        weekStart={weekStart as WeekDay}
+      >
+        <ContributionGraphCalendar hideMonthLabels className="overflow-visible">
+          {({ activity, dayIndex, weekIndex }) => (
+            <ContributionGraphBlock
+              activity={activity}
+              aria-label={`${formatDayLabel(activity.date, language)}: ${activity.count}`}
+              className={`${CELL_CLASS}${meta.get(activity.date)?.golden ? 'activity-cell-golden' : ''}${meta.get(activity.date)?.outside ? 'opacity-30' : ''}`}
+              dayIndex={dayIndex}
+              weekIndex={weekIndex}
+            />
+          )}
+        </ContributionGraphCalendar>
+      </ContributionGraph>
+    </View>
   );
 }

@@ -17,12 +17,14 @@ import { useTextDirectionStyle } from './text';
  */
 const TONE_SURFACE = {
   positive: 'border-success-line bg-success-soft',
+  warning: 'border-warning-line bg-warning-soft',
   info: 'border-info-line bg-info-soft',
   neutral: 'border-glass-edge bg-glass',
 } satisfies Readonly<Record<StatusTone, string>>;
 
 const TONE_TEXT = {
   positive: 'text-success',
+  warning: 'text-warning',
   info: 'text-info',
   neutral: 'text-muted-foreground',
 } satisfies Readonly<Record<StatusTone, string>>;
@@ -64,6 +66,10 @@ const badge = tv({
         root: TONE_SURFACE.positive,
         label: TONE_TEXT.positive,
       },
+      warning: {
+        root: TONE_SURFACE.warning,
+        label: TONE_TEXT.warning,
+      },
       info: {
         root: TONE_SURFACE.info,
         label: TONE_TEXT.info,
@@ -94,6 +100,7 @@ const RNR_VARIANT = {
   outline: 'outline',
   destructive: 'destructive',
   positive: 'outline',
+  warning: 'outline',
   info: 'outline',
   neutral: 'outline',
 } as const;

@@ -16,6 +16,29 @@ export type UserRole = 'guest' | 'user' | 'admin' | 'superadmin';
 
 export type DateKey = string;
 
+export type GroupKind = 'halqa' | 'association';
+export type GroupRole = 'leader' | 'member';
+
+/**
+ * One study group / association, as its member sees it.
+ *
+ * A user may belong to several groups, so `role` is the caller's role *in this
+ * group* and the membership list is the set of records returned for the
+ * session. `role` and `memberCount` are membership facts, not columns of the
+ * group itself, which is why they travel on the same record the account screen
+ * and reader consume.
+ */
+export type GroupRecord = {
+  id: string;
+  name: string;
+  nameAr?: string;
+  kind: GroupKind;
+  description: string;
+  descriptionAr?: string;
+  role: GroupRole;
+  memberCount: number;
+};
+
 export type PublicUser = {
   uid: string;
   email: string;
@@ -73,6 +96,10 @@ export type MeetingRecord = {
   organizerAr?: string;
   location: string;
   locationAr?: string;
+  /** The group whose members see this meeting. `null` is an ungrouped row. */
+  groupId: string | null;
+  groupName?: string;
+  groupNameAr?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -131,6 +158,26 @@ export type QuranBookmarkRecord = {
   createdAt: string;
 };
 
+export type NoteScope = 'personal' | 'shared';
+
+export const NOTE_REACTIONS = ['heart', 'benefit', 'ameen'] as const;
+
+export type NoteReaction = (typeof NOTE_REACTIONS)[number];
+
+export type NoteReactionTally = {
+  count: number;
+  mine: boolean;
+};
+
+export type NoteReactions = Readonly<Record<NoteReaction, NoteReactionTally>>;
+
+export function isNoteReaction(value: unknown): value is NoteReaction {
+  return (
+    typeof value === 'string' &&
+    NOTE_REACTIONS.some((candidate) => candidate === value)
+  );
+}
+
 export type QuranNoteRecord = {
   id: string;
   ayah: {
@@ -140,6 +187,20 @@ export type QuranNoteRecord = {
   };
   text: string;
   createdAt: number;
+  /** Personal notes are private; shared notes are readable by the author's group. */
+  scope: NoteScope;
+  /** Set only for shared notes. */
+  groupId: string | null;
+  authorId: string;
+  authorName: string;
+  /**
+   * A group leader hid this shared note from the members. Hidden notes are
+   * still returned to leaders (so they can unhide them) and never returned to
+   * members. Personal notes are never hidden.
+   */
+  hidden: boolean;
+  /** Aggregated reader reactions; `mine` is relative to the requesting reader. */
+  reactions: NoteReactions;
 };
 
 /** One server-published domain event. `id` is the polling cursor. */

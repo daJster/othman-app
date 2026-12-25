@@ -125,21 +125,27 @@ export function MeetingResponseActions({
   disabled = false,
   showLabels = false,
   allowUnknown = false,
+  compact = false,
   onRespond,
 }: {
   answer: AttendanceAnswer;
   disabled?: boolean;
   showLabels?: boolean;
   allowUnknown?: boolean;
+  /** Draw at 32 pt for a dense row; the 44 pt target comes from `hitSlop`. */
+  compact?: boolean;
   onRespond: (answer: AttendanceAnswer) => void;
 }) {
   const { t } = useTranslation();
+  const compactClass = compact ? 'h-8 w-8' : undefined;
+  const hitSlop = compact ? 6 : undefined;
 
   return (
     <View className="flex-row items-center gap-1.5">
       <Button
         variant="outline"
         size={showLabels ? 'sm' : 'icon'}
+        hitSlop={hitSlop}
         accessibilityLabel={t('meeting.rsvp.accept')}
         accessibilityState={{
           selected: answer === 'accepted',
@@ -153,6 +159,7 @@ export function MeetingResponseActions({
         testID="meeting-accept"
         className={cn(
           answer === 'accepted' && 'border-success-line bg-success-soft',
+          compactClass,
         )}
       >
         <Icon
@@ -173,6 +180,7 @@ export function MeetingResponseActions({
       <Button
         variant="outline"
         size={showLabels ? 'sm' : 'icon'}
+        hitSlop={hitSlop}
         accessibilityLabel={t('meeting.rsvp.decline')}
         accessibilityState={{
           selected: answer === 'declined',
@@ -186,6 +194,7 @@ export function MeetingResponseActions({
         testID="meeting-decline"
         className={cn(
           answer === 'declined' && 'border-destructive/40 bg-destructive/10',
+          compactClass,
         )}
       >
         <Icon
@@ -207,6 +216,7 @@ export function MeetingResponseActions({
         <Button
           variant="outline"
           size={showLabels ? 'sm' : 'icon'}
+          hitSlop={hitSlop}
           accessibilityLabel={t('meeting.attendance.unknown')}
           accessibilityState={{
             selected: answer === 'unknown',
@@ -218,7 +228,7 @@ export function MeetingResponseActions({
             onRespond('unknown');
           }}
           testID="meeting-unknown"
-          className={cn(answer === 'unknown' && 'bg-muted')}
+          className={cn(answer === 'unknown' && 'bg-muted', compactClass)}
         >
           <Icon name="circle-question" size={16} tone="muted" />
           {showLabels ? (

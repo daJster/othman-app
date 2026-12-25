@@ -102,6 +102,7 @@ components.
 | `secondary`    | pale green             | `#0d1c14`                  | Supporting surfaces                      |
 | `border`       | warm neutral           | 10% ivory                  | Page hairlines                           |
 | `success`      | deep green text-safe   | light green text-safe      | Positive status text                     |
+| `warning`      | deep amber text-safe   | light amber text-safe      | Imminent or caution status text          |
 | `info`         | deep blue text-safe    | light blue text-safe       | Informational status text                |
 
 Use colour as a field, not a sprinkle: the hero owns canopy; sections own
@@ -165,9 +166,30 @@ are semantic roles: a new status uses a role, never a raw Tailwind palette name.
   learning snapshot, preferences and settings rows. Inside it, rows are
   hairline-separated; the last row has no trailing hairline. This is the iOS
   grouped-list grammar, and it avoids stacking five light materials.
+- **Profile panel** — the profile is **one surface with two modes**, in a side
+  drawer that slides in from its edge (200 ms, `out(cubic)`) or, on web and deep
+  links, the `/account/edit` page. View shows the person and the facts; a tap on
+  a fact enters edit *on that fact*, and edit shows the same facts as fields in
+  the same order: photo, name, phone, email (a read-only row with its note),
+  role. The completeness rail is full at the top of edit — it names the reason
+  for the form — and a compact chip in view. The footer is pinned and rides the
+  keyboard (`KeyboardAvoidingView` inside the modal: the window does not resize,
+  so the shell shrinks); Cancel and Save live there together, with a caption
+  naming why Save is off. Leaving with a dirty draft asks once — the confirm is
+  an **in-panel** overlay, because a portal dialog renders underneath the drawer
+  window.
 - **Meetings** — a glass calendar panel above glass session cards. The calendar
-  keeps 44 pt day cells and a solid primary selection; the clock rail stays a
-  fixed 80 px so titles start on one line.
+  opens as one week (`WeekStrip`, with a dot on every day that holds a session);
+  the month is one ghost press away and folds out of the strip, its height
+  animating between the two measured panels while they cross-fade. The month
+  keeps 44 pt day cells and a solid primary selection. Session cards are two
+  lines — title and state, then the clock, headcount and the reader's answer —
+  with the answer controls drawn at 32 pt on a 44 pt hit target. The schedule
+  step is one range with two faces: a Starts/Ends toggle above an inline clock
+  (PanelUI's `TimePicker`, painted by our own tokens), and the length is a
+  five-stop scale whose stops are the allowed durations. It is deliberately not
+  a scrolling time ruler: a day-long meeting has no end time on a clock, and
+  five stops do not need momentum.
 - **Progress** — glass cards for the summary, milestones, week strip, trend and
   recent list. Status colour is a semantic triple (text / soft surface / line).
 - **Reader chrome** — inset glass rows above and below the mushaf, never an

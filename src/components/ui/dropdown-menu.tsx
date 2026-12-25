@@ -219,7 +219,7 @@ function DropdownMenuItem({
   return (
     <TextClassContext.Provider
       value={cn(
-        'text-popover-foreground group-active:text-popover-foreground text-sm select-none',
+        'text-sm text-popover-foreground select-none group-active:text-popover-foreground',
         variant === 'destructive' &&
           'text-destructive group-active:text-destructive',
       )}

@@ -32,8 +32,10 @@ import {
   type BookmarksResponse,
   type CatalogResponse,
   type EventsResponse,
+  type GroupsResponse,
   type MeetingResponse,
   type MeetingsResponse,
+  type NoteReactionRequest,
   type NoteResponse,
   type NoticesResponse,
   type NotesResponse,
@@ -42,6 +44,7 @@ import {
   type SurahResponse,
   type UserResponse,
 } from './types';
+import type { NoteReaction } from '@/core/domain/notes/notes';
 import type { Meeting, UserRole } from '@/core/types';
 
 /**
@@ -247,6 +250,10 @@ export class BackendClient {
     return this.request('GET', '/v1/accounts/me', { signal: options.signal });
   }
 
+  getMyGroups(options: RequestOptions = {}): Promise<GroupsResponse> {
+    return this.request('GET', '/v1/groups/mine', { signal: options.signal });
+  }
+
   updateMyAccount(patch: BackendAccountPatch): Promise<AccountResponse> {
     return this.request('PATCH', '/v1/accounts/me', { body: patch });
   }
@@ -444,11 +451,15 @@ export class BackendClient {
   }
 
   listNotes(
-    absoluteNumber?: number,
+    query: {
+      absoluteNumber?: number;
+      scope?: 'personal' | 'shared';
+      groupId?: string;
+    } = {},
     options: RequestOptions = {},
   ): Promise<NotesResponse> {
     return this.request('GET', '/v1/quran/notes', {
-      query: absoluteNumber === undefined ? {} : { absoluteNumber },
+      query,
       signal: options.signal,
     });
   }
@@ -460,6 +471,8 @@ export class BackendClient {
     absoluteNumber: number;
     text: string;
     createdAt?: number;
+    scope?: 'personal' | 'shared';
+    groupId?: string;
   }): Promise<NoteResponse> {
     return this.request('POST', '/v1/quran/notes', { body: input });
   }
@@ -470,8 +483,27 @@ export class BackendClient {
     });
   }
 
+  setNoteHidden(id: string, hidden: boolean): Promise<NoteResponse> {
+    return this.request('PATCH', `/v1/quran/notes/${encodeURIComponent(id)}`, {
+      body: { hidden },
+    });
+  }
+
   deleteNote(id: string): Promise<void> {
     return this.request('DELETE', `/v1/quran/notes/${encodeURIComponent(id)}`);
+  }
+
+  reactToNote(
+    id: string,
+    reaction: NoteReaction | null,
+  ): Promise<NoteResponse> {
+    const body: NoteReactionRequest = { reaction };
+
+    return this.request(
+      'PUT',
+      `/v1/quran/notes/${encodeURIComponent(id)}/reaction`,
+      { body },
+    );
   }
 
   /* ── system ───────────────────────────────────────────────────────── */

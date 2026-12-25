@@ -87,6 +87,15 @@ export const parseBackendMeeting: Parser<Meeting> = (value, path) => {
     at(path, 'organizerAr'),
   );
   const locationAr = optional(asString)(row.locationAr, at(path, 'locationAr'));
+  const groupId = optional(missingAsNull(asString))(
+    row.groupId,
+    at(path, 'groupId'),
+  );
+  const groupName = optional(asString)(row.groupName, at(path, 'groupName'));
+  const groupNameAr = optional(asString)(
+    row.groupNameAr,
+    at(path, 'groupNameAr'),
+  );
 
   return {
     id: asInteger(row.id, at(path, 'id')),
@@ -109,6 +118,9 @@ export const parseBackendMeeting: Parser<Meeting> = (value, path) => {
     ...(descriptionAr === undefined ? {} : { descriptionAr }),
     ...(organizerAr === undefined ? {} : { organizerAr }),
     ...(locationAr === undefined ? {} : { locationAr }),
+    ...(groupId === undefined ? {} : { groupId }),
+    ...(groupName === undefined ? {} : { groupName }),
+    ...(groupNameAr === undefined ? {} : { groupNameAr }),
   };
 };
 

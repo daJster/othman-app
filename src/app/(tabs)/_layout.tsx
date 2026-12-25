@@ -1,5 +1,7 @@
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
+import { usePathname } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { useWindowDimensions } from 'react-native';
 import { useResolveClassNames } from 'uniwind';
 import { useFeatures } from '@/features/flags/provider';
 import { TABS } from '@/features/navigation/route-registry';
@@ -44,9 +46,20 @@ export default function NativeTabsLayout() {
   const bar = useResolveClassNames('bg-background');
   const idleIcon = useResolveClassNames('text-muted-foreground');
   const activeIcon = useResolveClassNames('text-primary');
+  const pathname = usePathname();
+  const { width, height } = useWindowDimensions();
+
+  /*
+   * Landscape is the reader's page mode. The tab bar is 80 dp of opaque
+   * chrome at the bottom, and in landscape that is a fifth of the shortest
+   * side — enough to hide a whole line of the scan. It returns the moment the
+   * phone does, because every other route is locked to portrait.
+   */
+  const readingLandscape = pathname === '/quran' && width > height;
 
   return (
     <NativeTabs
+      hidden={readingLandscape}
       backgroundColor={bar.backgroundColor}
       blurEffect="none"
       disableTransparentOnScrollEdge

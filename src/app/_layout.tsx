@@ -3,6 +3,10 @@ import '@/global.css';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { PortalHost } from '@rn-primitives/portal';
 import {
+  PortalHost as PanelUIPortalHost,
+  PortalProvider as PanelUIPortalProvider,
+} from 'panelui-native/primitives/portal';
+import {
   DarkTheme,
   DefaultTheme,
   Stack,
@@ -11,14 +15,17 @@ import {
   useRouter,
 } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from '@/ui/keyboard';
 import {
   SafeAreaListener,
   SafeAreaProvider,
 } from 'react-native-safe-area-context';
 import { Uniwind, useResolveClassNames } from 'uniwind';
+import { applyReaderOrientation, isReaderPath } from '@/platform/orientation';
 import { isPrivateAppPath } from '@/features/navigation/private-path';
 import { featureForPath } from '@/features/flags/registry';
 import { FeatureOverlay } from '@/features/flags/gates';
@@ -89,14 +96,22 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={[{ flex: 1 }, ground]}>
-      <SafeAreaProvider>
-        <SafeAreaListener onChange={handleSafeAreaChange}>
-          <LanguageProvider>
-            <AppShell />
-          </LanguageProvider>
-        </SafeAreaListener>
-      </SafeAreaProvider>
-      <StatusBar style="auto" />
+      {/*
+        The keyboard is a window inset on Android (edge-to-edge), not a layout
+        resize, so every screen that owns a field needs the same measurement and
+        the same scroll-into-view. `KeyboardProvider` measures it once natively;
+        the components below (`KeyboardAvoidingView`, `KeyboardAwareScrollView`)
+        consume it.
+      */}
+      <KeyboardProvider>
+        <SafeAreaProvider>
+          <SafeAreaListener onChange={handleSafeAreaChange}>
+            <LanguageProvider>
+              <AppShell />
+            </LanguageProvider>
+          </SafeAreaListener>
+        </SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }
@@ -130,11 +145,20 @@ function AppShell() {
             <FeatureFlagsProvider>
               <BootProvider>
                 <ToastProvider>
-                  {/* Starts the internet probe before the screens ask for data. */}
-                  <ConnectivityBridge />
-                  <RootNavigator />
-                  <ApiEventsBridge />
-                  <PortalHost />
+                  {/*
+                    PanelUI's anchored overlays (the halqa popover, future
+                    menus) portal above the navigator. The app's dialogs keep
+                    their own @rn-primitives host beside it.
+                  */}
+                  <PanelUIPortalProvider>
+                    {/* Starts the internet probe before the screens ask for data. */}
+                    <ConnectivityBridge />
+                    <RootNavigator />
+                    <SystemBars />
+                    <ApiEventsBridge />
+                    <PortalHost />
+                    <PanelUIPortalHost />
+                  </PanelUIPortalProvider>
                 </ToastProvider>
               </BootProvider>
             </FeatureFlagsProvider>
@@ -143,6 +167,38 @@ function AppShell() {
       </QueryClientProvider>
     </ThemeProvider>
   );
+}
+
+/**
+ * The system bars, resolved from the app's theme.
+ *
+ * The OS has its own light/dark setting, and the app can be pinned to the other
+ * one. `<StatusBar style="auto">` reads the OS, so a phone in light mode with
+ * the app in dark mode painted light icons over the app's black header — the
+ * "white edges" inconsistency. The `style` here follows `isDark`, which is the
+ * resolved app scheme.
+ *
+ * `SystemUI.setBackgroundColorAsync` paints the native window with the app's
+ * ground. Without it the window keeps the platform's default background, and a
+ * transition, a sheet or the frame before the first paint shows through as a
+ * white band at the top and bottom.
+ */
+function SystemBars() {
+  const { isDark } = useThemeMode();
+  const ground = useResolveClassNames('bg-background');
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || typeof ground.backgroundColor !== 'string') {
+      return;
+    }
+
+    void SystemUI.setBackgroundColorAsync(ground.backgroundColor).catch(() => {
+      // A platform that refuses the call keeps its own background; the React
+      // tree still covers the screen with the same token.
+    });
+  }, [ground.backgroundColor]);
+
+  return <StatusBar style={isDark ? 'light' : 'dark'} />;
 }
 
 /**
@@ -170,6 +226,19 @@ function RootNavigator() {
   const { isDark } = useThemeMode();
   const flags = useFeatures();
   const session = useSessionRole();
+
+  /*
+   * Orientation is a route property, re-applied on every navigation: the reader
+   * may rotate (the scan is read by sliding up and down in landscape), and every
+   * other screen is locked back to portrait. The lock lives here rather than in
+   * the reader so closing the reader by any path — back, deep link, tab switch —
+   * restores portrait.
+   */
+  const inReader = isReaderPath(pathname ?? '');
+
+  useEffect(() => {
+    void applyReaderOrientation(inReader);
+  }, [inReader]);
 
   /*
    * The remote gate sits here, above every screen, so a switch covers routes
@@ -272,6 +341,10 @@ function RootNavigator() {
             options={{ presentation: 'card' }}
           />
           <Stack.Screen name="quran/records" />
+          <Stack.Screen
+            name="quran/notes"
+            options={{ presentation: 'fullScreenModal', headerShown: false }}
+          />
           <Stack.Screen name="about" />
           <Stack.Screen
             name="auth/sign-in"

@@ -1,14 +1,48 @@
-# Dev environment (web + Android emulator)
+# Dev environment (web, phones and simulators)
 
 One Metro server (`npm start`, port **8081**) serves the web bundle and the
 native dev client at the same time. Both targets hot-reload from the same source
 tree, so a change is visible in the browser and on the phone without a rebuild.
 
 ```
-npm start            # Metro on :8081 (web + native)
-npm run phone        # adb reverse + open the dev client on the emulator
+npm start            # Metro on :8081, wired to the mock backend
+npm run mock         # the mock API alone on :9000 (if it is not already up)
+npm run dev          # both of the above, one command
 open http://localhost:8081   # web
 ```
+
+`npm start` sets `EXPO_PUBLIC_MOCK_BACKEND=1`, which is what puts the app on the
+mock auth service and shows the one-tap dev accounts. Without it the app falls
+back to Firebase: the seeded accounts do not exist there, so "sign-in is down" is
+the only symptom. Use `npm start:offline` when you deliberately want the fixture
+data instead.
+
+## Physical phones and iOS devices
+
+Metro already knows the machine's reachable address — it is how the phone loaded
+the bundle — so the app derives the API host from it
+(`Constants.expoConfig.hostUri`). A phone on the same Wi-Fi therefore reaches
+`http://<lan-ip>:9000` with no configuration. The precedence is:
+
+1. `EXPO_PUBLIC_MOCK_API_URL`, if set (tunnel, staging box, another port);
+2. the host Metro advertised, unless it is a loopback address;
+3. `10.0.2.2` on Android (the emulator's host loopback) or `localhost` elsewhere.
+
+The mock server listens on `0.0.0.0:9000`, so the LAN address works as long as
+the OS firewall allows Node. If a device cannot sign in, open
+`http://<lan-ip>:9000/health` from that device's browser first; the app shows the
+same network error either way.
+
+### Sign in fast
+
+The sign-in screen has four chips above the card — **Shaykh**, **Student**,
+**Google**, **Superadmin** — that install the seeded session in one tap. They are
+dev-only (`__DEV__` + mock backend). The Account tab keeps the full
+name/email switcher for changing role mid-session.
+
+A standalone test build (device APK / TestFlight IPA) has `__DEV__ === false`; build
+it with `EXPO_PUBLIC_MOCK_BACKEND=1` and `EXPO_PUBLIC_DEV_ACCOUNTS=1` to keep the
+chips and the mock auth in that build.
 
 ## One-time setup
 
@@ -70,6 +104,9 @@ npm run phone             # terminal 2: reload the app against Metro
 
 - **Phone hot reload** — editing a file refreshes the running app.
 - **Web** — `http://localhost:8081` in a browser (`npm run web` also opens it).
+  Development serves a single-page bundle (`web.output: 'single'` via
+  `EXPO_WEB_OUTPUT`, set by `npm start`/`npm run dev`); `npm run build:web`
+  still exports the static, per-route HTML the deploy expects.
 - **Static web check** — `npm run build:web && npm run preview:web` on :8088.
 
 ## Agent helpers
@@ -103,16 +140,16 @@ npm run mock         # API only
 npm run test:server  # backend integration tests (Node test runner)
 ```
 
-`npm run dev` sets `EXPO_PUBLIC_MOCK_BACKEND=1` for Metro, which switches the
-auth service, meetings/profile/progress repositories onto the mock server. Sign
-in with `student@kuttab.test` / `kuttab1234` (or `admin@kuttab.test` for account
-administration). The Android emulator reaches the host at `10.0.2.2:9000`
-automatically; a physical device needs
-`EXPO_PUBLIC_MOCK_API_URL=http://<lan-ip>:9000`.
+`npm run dev` and `npm start` set `EXPO_PUBLIC_MOCK_BACKEND=1` for Metro, which
+switches the auth service, meetings/profile/progress repositories onto the mock
+server. Sign in with `student@kuttab.test` / `kuttab1234` (or
+`admin@kuttab.test` for account administration), or tap a dev chip. The Android
+emulator reaches the host at `10.0.2.2:9000`; a physical device uses the LAN
+address Metro already advertised (`EXPO_PUBLIC_MOCK_API_URL` overrides it).
 
-`npm start` alone still runs the offline fixtures — the two modes are explicit,
-never implicit. Stop any Metro already bound to :8081 before `npm run dev`;
-otherwise Expo offers the next free port.
+`npm start:offline` is the fixture mode — explicit, never implicit. Stop any
+Metro already bound to :8081 before `npm run dev`; otherwise Expo offers the next
+free port.
 
 ## Home demo content
 
@@ -164,13 +201,36 @@ To change what the calendar shows, edit the JSON only.
   `npm run phone`.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** — the emulator has an app signed
   with another key: `adb uninstall com.kuttab.othman`, then reinstall.
-- **Native dependency added** — the dev client must be rebuilt
-  (`npm run android:build`); JS-only changes never need it.
-- **Emulator cold start** —
+- **Native dependency added** - the dev client must be rebuilt
+  (`npm run android:build`); JS-only changes never need it. For a _new_ native
+  module (for example `expo-screen-orientation` or
+  `react-native-keyboard-controller`, which the reader's rotation and every
+  form's keyboard depend on) regenerate the native project first:
+  `npx expo prebuild --platform android --clean --no-install`, then build and
+  reinstall the dev client on each test phone.
+- **Rotation** - `app.config.ts` allows rotation so the Quran reader can go
+  landscape; every other route is locked portrait at runtime by
+  `src/platform/orientation.ts` from the root navigator's path. The emulator
+  can be rotated with `adb shell settings put system accelerometer_rotation 0`
+  then `adb shell settings put system user_rotation 1`.
+- **Keyboard on a form** - fields are never laid out against React Native's own
+  keyboard maths. `KeyboardProvider` (root layout) measures the keyboard
+  natively, and forms use `@/ui/keyboard`: `KeyboardAwareScrollView` for a
+  scrollable form, `KeyboardAvoidingView` for a fixed shell whose footer must
+  ride the keyboard. Dialog cards are lifted once in
+  `src/components/ui/dialog.tsx`, so a new dialog form needs no extra work. The
+  web twin maps those names onto React Native primitives — the library has no
+  web build.
+- **Emulator cold start** -
   `emulator -avd Pixel_10` from `%LOCALAPPDATA%\Android\Sdk\emulator`, then
   `npm run phone` once `adb devices` lists it.
 - **Blank page or `Requiring unknown module "…"` in Metro** — stale cache after
   a prebuild/branch switch: restart with `npx expo start --clear`.
+- **Metro exits with `EMFILE: too many open files`** — Windows ran out of file
+  handles. It happens when the same Metro serves the web route (Expo's SSR
+  `router-server` bundle) _and_ a native dev client at once after a long
+  hot-reload session. Close the browser tab while testing on a phone, restart
+  with `npm run dev -- --clear`, and keep one Metro per tree.
 - **Do not run `expo start` with `CI=1`** on this machine: it disables file
   watching, so Fast Refresh silently stops while the server still answers 200.
 - **Playwright MCP** is pinned to `--browser chromium` (Chrome is not installed

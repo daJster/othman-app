@@ -32,7 +32,7 @@ export const MEETING_STATUS_CONFIG = defineTable({
   },
   soon: {
     labelKey: 'meeting.status.soon',
-    tone: 'positive',
+    tone: 'warning',
     icon: 'circle-chevrons-right',
     pulse: true,
   },

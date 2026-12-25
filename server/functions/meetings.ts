@@ -1,4 +1,5 @@
 import type { AttendeeInput, MeetingPatch } from '../repositories/meetings.ts';
+import { createGroupsRepository } from '../repositories/groups.ts';
 import { createMeetingsRepository } from '../repositories/meetings.ts';
 import { ApiError } from '../lib/errors.ts';
 import {
@@ -15,7 +16,7 @@ import {
   requiredInteger,
   requiredString,
 } from '../lib/validation.ts';
-import { isAdmin, requireAuth, requireRole } from './guards.ts';
+import { hasRole, requireAuth, requireRole } from './guards.ts';
 import { created, defineFunction, noContent, ok } from './types.ts';
 import type { FunctionResult } from './types.ts';
 
@@ -63,14 +64,50 @@ const list = defineFunction((event, context): FunctionResult => {
   const repo = createMeetingsRepository(context.db);
   const { date, from, to } = event.query;
   const auth = context.auth;
+  const groups = auth ? createGroupsRepository(context.db) : null;
+  const memberships = auth ? (groups?.membershipsFor(auth.user.uid) ?? []) : [];
+  const superadmin = auth ? hasRole(auth.user, 'superadmin') : false;
+  const requestedGroup =
+    event.query.groupId === undefined
+      ? undefined
+      : optionalString(asObject({ groupId: event.query.groupId }), 'groupId', {
+          max: 128,
+        });
+
+  let groupId: string | undefined;
+  let groupIds: string[] | undefined;
+  let attendeeUid: string | undefined;
+
+  if (superadmin) {
+    // The superadmin manages every group; `?groupId=` only narrows the view.
+    groupId = requestedGroup;
+  } else if (auth) {
+    if (requestedGroup !== undefined) {
+      if (!memberships.some((row) => row.groupId === requestedGroup)) {
+        throw ApiError.forbidden('You are not a member of this group');
+      }
+
+      groupId = requestedGroup;
+    } else if (memberships.length > 0) {
+      // Every group's calendar, because the organization switcher scopes notes
+      // only. A reader in two circles sees both schedules.
+      groupIds = memberships.map((row) => row.groupId);
+    } else {
+      // A reader without a group keeps the invitation definition of "my
+      // meeting".
+      attendeeUid = auth.user.uid;
+    }
+  }
 
   const { rows, total } = repo.list({
     date,
     from,
     to,
+    groupId,
+    groupIds,
+    attendeeUid,
     limit: parseLimit(event.query, 100, 500),
     offset: parseOffset(event.query),
-    attendeeUid: auth && !isAdmin(auth.user) ? auth.user.uid : undefined,
   });
 
   return ok({ meetings: rows, total });
@@ -86,8 +123,31 @@ const get = defineFunction((event, context): FunctionResult => {
 });
 
 const create = defineFunction((event, context): FunctionResult => {
-  requireRole(context, 'admin');
+  const auth = requireRole(context, 'admin');
   const body = asObject(event.body);
+  const groups = createGroupsRepository(context.db);
+  const myGroups = groups.membershipsFor(auth.user.uid);
+  const requestedGroupId = optionalNullableString(body, 'groupId', {
+    max: 128,
+  });
+  // With several memberships, the author's first group is the default; the
+  // form sends the chosen one explicitly once the switcher exists.
+  const groupId =
+    requestedGroupId === undefined
+      ? (myGroups[0]?.groupId ?? null)
+      : requestedGroupId;
+
+  if (groupId && !groups.findById(groupId)) {
+    throw ApiError.notFound(`Group ${groupId} does not exist`);
+  }
+
+  if (
+    groupId &&
+    !hasRole(auth.user, 'superadmin') &&
+    !groups.isMember(groupId, auth.user.uid)
+  ) {
+    throw ApiError.forbidden('You can only schedule for your own group');
+  }
 
   const meeting = createMeetingsRepository(context.db).create({
     title: requiredString(body, 'title', { max: 200 }),
@@ -119,6 +179,7 @@ const create = defineFunction((event, context): FunctionResult => {
       max: 200,
       min: 0,
     }),
+    groupId,
     attendees: parseAttendees(body),
   });
 
@@ -128,9 +189,25 @@ const create = defineFunction((event, context): FunctionResult => {
 });
 
 const update = defineFunction((event, context): FunctionResult => {
-  requireRole(context, 'admin');
+  const auth = requireRole(context, 'admin');
   const id = parseId(event.params.id ?? '');
   const body = asObject(event.body);
+  const groups = createGroupsRepository(context.db);
+  const requestedGroupId = optionalNullableString(body, 'groupId', {
+    max: 128,
+  });
+
+  if (requestedGroupId && !groups.findById(requestedGroupId)) {
+    throw ApiError.notFound(`Group ${requestedGroupId} does not exist`);
+  }
+
+  if (
+    requestedGroupId &&
+    !hasRole(auth.user, 'superadmin') &&
+    !groups.isMember(requestedGroupId, auth.user.uid)
+  ) {
+    throw ApiError.forbidden('You can only schedule for your own group');
+  }
 
   const patch: MeetingPatch = {
     title: optionalString(body, 'title', { max: 200 }),
@@ -161,6 +238,7 @@ const update = defineFunction((event, context): FunctionResult => {
       max: 200,
       min: 0,
     }),
+    groupId: requestedGroupId,
     attendees: parseAttendees(body),
   };
 

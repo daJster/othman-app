@@ -59,15 +59,28 @@ export function weekStartFor(language: Language): 6 | 1 {
 }
 
 /** `12 Nov` / `12 نوفمبر` style label for tooltips and accessibility names. */
+const dayFormatters = new Map<Language, Intl.DateTimeFormat>();
+
+function dayFormatter(language: Language): Intl.DateTimeFormat {
+  const cached = dayFormatters.get(language);
+
+  if (cached) return cached;
+
+  const created = new Intl.DateTimeFormat(numberLocale(language), {
+    day: 'numeric',
+    month: 'short',
+  });
+  dayFormatters.set(language, created);
+
+  return created;
+}
+
 export function formatDayLabel(day: string, language: Language): string {
   const [year, month, date] = day.split('-').map(Number);
 
   if (!year || !month || !date) return day;
 
-  return new Intl.DateTimeFormat(numberLocale(language), {
-    day: 'numeric',
-    month: 'short',
-  }).format(new Date(year, month - 1, date, 12));
+  return dayFormatter(language).format(new Date(year, month - 1, date, 12));
 }
 
 /** Localized `Sep – Nov 2026` title for the three-month header. */
@@ -228,17 +241,23 @@ export type SpanActivity = {
 };
 
 /** Seeded three-month grid for the band; stable across renders for one window. */
+export function spanActivity(end: MonthKey, language: Language): SpanActivity {
+  const weekStart = weekStartFor(language);
+  const start = shiftMonthKey(end, -(MONTHS_PER_PAGE - 1));
+  const days = buildSpanCells(start, MONTHS_PER_PAGE, weekStart);
+
+  return { days, columns: days.length / 7, weekStart };
+}
+
+/** Seeded three-month grid for the band; stable across renders for one window. */
 export function useSpanActivity(
   end: MonthKey,
   language: Language,
 ): SpanActivity {
   const { year, month } = end;
 
-  return useMemo(() => {
-    const weekStart = weekStartFor(language);
-    const start = shiftMonthKey({ year, month }, -(MONTHS_PER_PAGE - 1));
-    const days = buildSpanCells(start, MONTHS_PER_PAGE, weekStart);
-
-    return { days, columns: days.length / 7, weekStart };
-  }, [language, month, year]);
+  return useMemo(
+    () => spanActivity({ year, month }, language),
+    [language, month, year],
+  );
 }

@@ -12,6 +12,48 @@ export function formatReaderNumber(value: number, language: Language): string {
 }
 
 /**
+ * Compact message date for the notes transcript: `09 Fri. March 2024`.
+ *
+ * The product brief pins this exact shape in both languages: a two-digit day,
+ * the short Latin weekday with a period, the full month and the year. Keeping
+ * one pattern also keeps bidi punctuation in the same place everywhere.
+ */
+export function formatNoteDate(createdAt: number): string {
+  const parts = new Intl.DateTimeFormat('en-u-nu-latn', {
+    day: '2-digit',
+    weekday: 'short',
+    month: 'long',
+    year: 'numeric',
+  }).formatToParts(new Date(createdAt));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? '';
+
+  return `${part('day')} ${part('weekday')}. ${part('month')} ${part('year')}`;
+}
+
+/** Local calendar-day key used to group notes under one day marker. */
+export function formatNoteDayKey(createdAt: number): string {
+  const date = new Date(createdAt);
+
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0',
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * `HH:mm` for a note's message timestamp, with Latin digits and 24-hour time so
+ * it reads the same beside the pinned date pattern in every language.
+ */
+export function formatNoteTime(createdAt: number): string {
+  const date = new Date(createdAt);
+
+  return `${String(date.getHours()).padStart(2, '0')}:${String(
+    date.getMinutes(),
+  ).padStart(2, '0')}`;
+}
+
+/**
  * `m:ss` for the audio progress labels.
  *
  * A missing or not-yet-known duration is `--:--`, not `00:00`: at boot the

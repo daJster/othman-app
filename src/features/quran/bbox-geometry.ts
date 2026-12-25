@@ -92,3 +92,69 @@ export function fitBox(page: Size, container: Size): Size {
     height: Math.floor(page.height * scale),
   };
 }
+
+/** The most any side may be trimmed. Beyond this the trim stops being a margin. */
+export const MAX_PAGE_TRIM = 0.2;
+
+export type PageFrame = {
+  /** The visible rectangle. The scan is clipped to this. */
+  box: Size;
+  /** The full scan, drawn larger than the box and cropped by it. */
+  frame: Size;
+  /** Distance from the box's top-left to the frame's, so the crop is centred. */
+  offset: Size;
+};
+
+/**
+ * The visible box and the scan it crops.
+ *
+ * The mushaf is drawn as a scan *plus* a bbox overlay, and the two only agree
+ * when both are the same rectangle. That is why the box is derived from the
+ * scan's own ratio rather than from a fixed 412×600 frame: a fixed frame
+ * letterboxes a taller scan inside it, and every percentage in the overlay then
+ * lands a few points off its line.
+ *
+ * `trim` is the "zoom" the reader asks for: a fraction of each side that is
+ * clipped away once the scan is fitted. It is uniform on purpose — trimming the
+ * same fraction of width and height keeps the page's ratio exactly, so the text
+ * is never stretched.
+ */
+export function pageFrame(page: Size, container: Size, trim = 0): PageFrame {
+  const empty = { width: 0, height: 0 };
+
+  if (page.width <= 0 || page.height <= 0) {
+    return { box: empty, frame: empty, offset: empty };
+  }
+
+  const safeTrim = Number.isFinite(trim)
+    ? Math.min(MAX_PAGE_TRIM, Math.max(0, trim))
+    : 0;
+  // What survives the crop, in the scan's own units.
+  const visible = {
+    width: page.width * (1 - 2 * safeTrim),
+    height: page.height * (1 - 2 * safeTrim),
+  };
+  const box = fitBox(visible, container);
+
+  if (box.width <= 0 || box.height <= 0) {
+    return { box, frame: empty, offset: empty };
+  }
+
+  // The cropped edges still exist in the layout, they are just outside the box:
+  // scaling the box back up by the trim restores the whole scan at the same
+  // scale, and with no trim the frame and the box are the same rectangle.
+  const expansion = 1 / (1 - 2 * safeTrim);
+  const frame = {
+    width: Math.round(box.width * expansion),
+    height: Math.round(box.height * expansion),
+  };
+
+  return {
+    box,
+    frame,
+    offset: {
+      width: Math.round((frame.width - box.width) / 2),
+      height: Math.round((frame.height - box.height) / 2),
+    },
+  };
+}

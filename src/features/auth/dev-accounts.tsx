@@ -32,32 +32,45 @@ export const DEV_ACCOUNTS = [
   {
     email: 'shaykh@kuttab.test',
     name: 'الشيخ عبد الرحمن',
+    short: 'Shaykh',
   },
   {
     email: 'student@kuttab.test',
     name: 'عثمان الفارسي',
+    short: 'Student',
   },
   {
     email: 'google@kuttab.test',
     name: 'Google Demo',
+    short: 'Google',
   },
   {
     email: 'admin@kuttab.test',
     name: 'Admin Demo',
+    short: 'Superadmin',
   },
 ] as const;
 
 export const DEV_ACCOUNT_PASSWORD = 'kuttab1234';
 
-export const DEV_SWITCHER_ENABLED = __DEV__ && MOCK_BACKEND_ENABLED;
+/**
+ * Dev-only sign-in helpers.
+ *
+ * `__DEV__` covers the normal Metro loop. A standalone test build (an APK or a
+ * TestFlight IPA pointed at the LAN server) has `__DEV__ === false`, so it can
+ * opt in explicitly with `EXPO_PUBLIC_DEV_ACCOUNTS=1` — the seeded accounts are
+ * only reachable anyway when the mock backend is compiled in.
+ */
+export const DEV_SWITCHER_ENABLED =
+  MOCK_BACKEND_ENABLED &&
+  (__DEV__ || process.env.EXPO_PUBLIC_DEV_ACCOUNTS === '1');
 
-export type DevAccountListProps = {
-  /** Called after the selected account's session is installed. */
-  onDone?: () => void;
-};
-
-export function DevAccountList({ onDone }: DevAccountListProps) {
-  const { t } = useTranslation();
+/**
+ * The one-tap sign-in used by both dev surfaces (the sign-in screen and the
+ * account switcher). Shared so "already this account" and the failure copy
+ * cannot drift between them.
+ */
+function useDevSignIn(onDone?: () => void) {
   const { user, signInWithEmail } = useAuth();
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -85,6 +98,70 @@ export function DevAccountList({ onDone }: DevAccountListProps) {
 
     setFailed(true);
   };
+
+  return { user, pendingEmail, failed, pick };
+}
+
+/**
+ * Compact dev switcher for the sign-in screen.
+ *
+ * Chips, not rows: the point is to reach a role in one tap without scrolling
+ * past the credential form. The full name + email list still lives in the
+ * account switcher, where there is room for it.
+ */
+export function DevAccountChips({ onDone }: DevAccountListProps) {
+  const { t } = useTranslation();
+  const { user, pendingEmail, failed, pick } = useDevSignIn(onDone);
+
+  return (
+    <View className="gap-2">
+      <View className="flex-row flex-wrap items-center gap-2">
+        {DEV_ACCOUNTS.map((account) => {
+          const current = user?.email === account.email;
+          const pending = pendingEmail === account.email;
+          const disabled = pendingEmail !== null;
+
+          return (
+            <Pressable
+              key={account.email}
+              testID={`dev-account:${account.email}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: current, busy: pending }}
+              accessibilityLabel={`${account.short} (${account.email})`}
+              disabled={disabled}
+              onPress={() => void pick(account.email)}
+              className={cn(
+                'h-10 flex-row items-center gap-1.5 rounded-chip border px-3 active:opacity-80',
+                current ? 'border-brass bg-secondary' : 'border-glass-edge',
+                disabled && !pending && 'opacity-60',
+              )}
+            >
+              <Text variant="caption">
+                {pending ? t('action.loading') : account.short}
+              </Text>
+              {current ? <Icon name="check" size={14} tone="primary" /> : null}
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {failed ? (
+        <Text variant="caption" tone="destructive" accessibilityRole="alert">
+          {t('auth.dev.switchFailed')}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+export type DevAccountListProps = {
+  /** Called after the selected account's session is installed. */
+  onDone?: () => void;
+};
+
+export function DevAccountList({ onDone }: DevAccountListProps) {
+  const { t } = useTranslation();
+  const { user, pendingEmail, failed, pick } = useDevSignIn(onDone);
 
   return (
     <View className="gap-2">

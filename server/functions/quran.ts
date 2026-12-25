@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import type { AyahContentRecord, QuranCatalogRecord } from '../contracts.ts';
+import {
+  NOTE_REACTIONS,
+  isNoteReaction,
+  type AyahContentRecord,
+  type NoteReaction,
+  type QuranCatalogRecord,
+} from '../contracts.ts';
 import { ApiError } from '../lib/errors.ts';
 import {
   asObject,
+  optionalBoolean,
+  optionalEnum,
   optionalInteger,
   optionalNullableString,
   optionalNumber,
@@ -11,6 +19,7 @@ import {
   requiredNumber,
   requiredString,
 } from '../lib/validation.ts';
+import { createGroupsRepository } from '../repositories/groups.ts';
 import { createQuranRepository } from '../repositories/quran.ts';
 import { requireDocument, type DocumentStore } from '../stores/documents.ts';
 import { requireAuth } from './guards.ts';
@@ -286,22 +295,76 @@ const removeBookmark = defineFunction((event, context): FunctionResult => {
 
 /* ── notes ────────────────────────────────────────────────────────── */
 
+/**
+ * Resolve the group a shared note read/write applies to.
+ *
+ * The client may name a group (the organization switcher); the server only
+ * accepts it when the caller is a member. With no name, a single membership is
+ * unambiguous and used directly; several memberships require an explicit
+ * choice rather than guessing one, and no membership is the honest `412`.
+ */
+function resolveSharedGroup(
+  groups: ReturnType<typeof createGroupsRepository>,
+  userId: string,
+  requestedGroupId: string | undefined,
+): { groupId: string; role: 'leader' | 'member' } {
+  if (requestedGroupId !== undefined) {
+    const role = groups.membershipFor(requestedGroupId, userId);
+
+    if (role === null) {
+      if (!groups.findById(requestedGroupId)) {
+        throw ApiError.notFound(`Group ${requestedGroupId} does not exist`);
+      }
+
+      throw ApiError.forbidden('You are not a member of this group');
+    }
+
+    return { groupId: requestedGroupId, role };
+  }
+
+  const memberships = groups.membershipsFor(userId);
+
+  if (memberships.length === 0) {
+    throw ApiError.precondition('You are not a member of a group');
+  }
+
+  if (memberships.length > 1) {
+    throw ApiError.invalid('Choose a group for a shared note');
+  }
+
+  return memberships[0];
+}
+
 const listNotes = defineFunction((event, context): FunctionResult => {
   const auth = requireAuth(context);
-  const absoluteNumber = optionalInteger(
-    asObject({
-      absoluteNumber:
-        event.query.absoluteNumber === undefined
-          ? undefined
-          : Number(event.query.absoluteNumber),
-    }),
-    'absoluteNumber',
-    { min: 1, max: MAX_ABSOLUTE_AYAH },
-  );
-  const rows = createQuranRepository(context.db).listNotes(
-    auth.user.uid,
+  const query = asObject({
+    absoluteNumber:
+      event.query.absoluteNumber === undefined
+        ? undefined
+        : Number(event.query.absoluteNumber),
+    scope: event.query.scope,
+    groupId: event.query.groupId,
+  });
+  const absoluteNumber = optionalInteger(query, 'absoluteNumber', {
+    min: 1,
+    max: MAX_ABSOLUTE_AYAH,
+  });
+  const scope =
+    optionalEnum(query, 'scope', ['personal', 'shared'] as const) ?? 'personal';
+  const requestedGroupId = optionalString(query, 'groupId', { max: 128 });
+  const groups = createGroupsRepository(context.db);
+  const resolved =
+    scope === 'shared'
+      ? resolveSharedGroup(groups, auth.user.uid, requestedGroupId)
+      : null;
+
+  const rows = createQuranRepository(context.db).listNotes({
+    userId: auth.user.uid,
+    scope,
+    groupId: resolved?.groupId ?? null,
+    includeHidden: resolved?.role === 'leader',
     absoluteNumber,
-  );
+  });
 
   return ok({ notes: rows });
 });
@@ -311,6 +374,14 @@ const createNote = defineFunction((event, context): FunctionResult => {
   const body = asObject(event.body);
   const text = requiredString(body, 'text', { min: 1, max: 5_000 });
   const createdAt = optionalNumber(body, 'createdAt', { min: 0 }) ?? Date.now();
+  const scope =
+    optionalEnum(body, 'scope', ['personal', 'shared'] as const) ?? 'personal';
+  const requestedGroupId = optionalString(body, 'groupId', { max: 128 });
+  const groups = createGroupsRepository(context.db);
+  const resolved =
+    scope === 'shared'
+      ? resolveSharedGroup(groups, auth.user.uid, requestedGroupId)
+      : null;
 
   const note = createQuranRepository(context.db).saveNote(auth.user.uid, {
     id: optionalString(body, 'id', { max: 128 }) ?? randomUUID(),
@@ -322,6 +393,8 @@ const createNote = defineFunction((event, context): FunctionResult => {
     }),
     text,
     createdAt,
+    scope,
+    groupId: resolved?.groupId ?? null,
   });
 
   context.events.publish('quran.notes.saved', {
@@ -332,25 +405,119 @@ const createNote = defineFunction((event, context): FunctionResult => {
   return created({ note });
 });
 
+/**
+ * Edit the text (author only) and/or hide a shared note (group leader only).
+ *
+ * Two separate authorities in one endpoint: text is the author's, moderation is
+ * the leader's. A leader editing someone else's text is refused rather than
+ * silently ignored, so a client that offers the wrong action gets an answer.
+ */
 const updateNote = defineFunction((event, context): FunctionResult => {
   const auth = requireAuth(context);
   const id = event.params.id;
   if (!id) throw ApiError.invalid('Missing note id');
 
   const body = asObject(event.body);
-  const repo = createQuranRepository(context.db);
+  const text = optionalString(body, 'text', { min: 1, max: 5_000 });
+  const hidden = optionalBoolean(body, 'hidden');
 
-  if (!repo.findNote(auth.user.uid, id)) {
-    throw ApiError.notFound(`Note ${id} does not exist`);
+  if (text === undefined && hidden === undefined) {
+    throw ApiError.invalid('Provide "text" or "hidden"');
   }
 
-  const note = repo.updateNote(auth.user.uid, id, {
-    text: requiredString(body, 'text', { min: 1, max: 5_000 }),
-  });
+  const repo = createQuranRepository(context.db);
+  const current = repo.findNoteById(id, auth.user.uid);
+
+  if (!current) throw ApiError.notFound(`Note ${id} does not exist`);
+
+  if (text !== undefined) {
+    if (current.authorId !== auth.user.uid) {
+      throw ApiError.forbidden('Only the author can edit this note');
+    }
+
+    repo.updateNote(auth.user.uid, id, { text });
+  }
+
+  if (hidden !== undefined) {
+    if (current.scope !== 'shared' || current.groupId === null) {
+      throw ApiError.invalid('Only shared notes can be hidden');
+    }
+
+    const groups = createGroupsRepository(context.db);
+
+    if (!groups.isLeader(current.groupId, auth.user.uid)) {
+      throw ApiError.forbidden('Only a group leader can hide this note');
+    }
+
+    repo.setNoteHidden(id, hidden, auth.user.uid);
+  }
+
+  const note = repo.findNoteById(id, auth.user.uid);
 
   context.events.publish('quran.notes.saved', {
     uid: auth.user.uid,
     id,
+  });
+
+  return ok({ note });
+});
+
+const reactToNote = defineFunction((event, context): FunctionResult => {
+  const auth = requireAuth(context);
+  const id = event.params.id;
+  if (!id) throw ApiError.invalid('Missing note id');
+
+  const body = asObject(event.body);
+  let reaction: NoteReaction | null;
+
+  if (body.reaction === null) {
+    reaction = null;
+  } else if (isNoteReaction(body.reaction)) {
+    reaction = body.reaction;
+  } else {
+    throw ApiError.invalid(
+      `"reaction" must be null or one of: ${NOTE_REACTIONS.join(', ')}`,
+    );
+  }
+
+  const repo = createQuranRepository(context.db);
+  const current = repo.findNoteById(id, auth.user.uid);
+
+  if (!current) throw ApiError.notFound(`Note ${id} does not exist`);
+
+  if (current.scope === 'personal') {
+    if (current.authorId !== auth.user.uid) {
+      throw ApiError.forbidden('You cannot react to this note');
+    }
+  } else {
+    if (current.groupId === null) {
+      throw ApiError.forbidden('You cannot react to this note');
+    }
+
+    const role = createGroupsRepository(context.db).membershipFor(
+      current.groupId,
+      auth.user.uid,
+    );
+
+    if (role === null) {
+      throw ApiError.forbidden('You are not a member of this group');
+    }
+  }
+
+  // Leaders may read hidden notes to moderate them, but nobody can react to a
+  // note while it is hidden.
+  if (current.hidden) {
+    throw ApiError.forbidden('Hidden notes cannot be reacted to');
+  }
+
+  const note = repo.setNoteReaction(auth.user.uid, id, reaction);
+
+  if (!note) throw ApiError.notFound(`Note ${id} does not exist`);
+
+  context.events.publish('quran.notes.reacted', {
+    uid: auth.user.uid,
+    id,
+    reaction,
   });
 
   return ok({ note });
@@ -387,5 +554,6 @@ export const quranFunctions = {
   'quran.notes.list': listNotes,
   'quran.notes.create': createNote,
   'quran.notes.update': updateNote,
+  'quran.notes.react': reactToNote,
   'quran.notes.remove': removeNote,
 };

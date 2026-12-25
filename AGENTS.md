@@ -27,6 +27,13 @@ dotted key itself, most restrictive wins. See
 [`docs/features.md`](docs/features.md) before adding a screen — a new page needs
 a registry path and two locale keys, nothing else.
 
+## Swipe
+
+Two primitives: `SwipePager` (a list whose neighbours are mounted, so the strip
+follows the finger 1:1) and `Swipeable` (one component with left/right **or**
+top/bottom actions and per-side motion states). Physical direction, never
+language-derived. See [`docs/gestures.md`](docs/gestures.md).
+
 ## Dev environment (authoritative)
 
 Parts of this file still describe a retired Vite/web-only layout. The app is
@@ -34,7 +41,8 @@ Parts of this file still describe a retired Vite/web-only layout. The app is
 commands and the emulator loop are in
 [`docs/dev-environment.md`](docs/dev-environment.md):
 
-- `npm start` — one Metro on **:8081** serving web and the native dev client
+- `npm start` - one Metro on **:8081** serving web and the native dev client,
+  wired to the mock backend (run `npm run mock` if it is not up)
 - `npm run dev` — the mock backend on **:9000** + Metro together
 - `npm run mock` — the mock backend alone (`server/README.md`)
 - `npm run test:server` — backend integration tests (Node's own runner)
