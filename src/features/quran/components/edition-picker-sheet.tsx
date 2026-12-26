@@ -108,10 +108,22 @@ export function EditionPickerSheet({
     <ThemedBottomSheet
       isPresented={isPresented}
       onDismiss={onDismiss}
+      /*
+       * Keep the sheet's side gutter inside the RN surface instead of in the
+       * native sheet column. The selected row's glow needs that 16px on both
+       * sides to spill out without being clipped at the RN host edge; the
+       * content below restores the same visible gutter with `px-4`.
+       */
+      contentPadding={{
+        top: Platform.OS === 'ios' || Platform.OS === 'web' ? 16 : 0,
+        bottom: Platform.OS === 'web' ? 16 : 0,
+        left: 0,
+        right: 0,
+      }}
       testID="edition-picker-sheet"
     >
       <NativeSheetContent>
-        <View className="gap-3">
+        <View className="gap-3 px-4">
           <SheetHeader
             title={t('reader.mushafPickerTitle')}
             onClose={onDismiss}
@@ -299,7 +311,7 @@ function MushafGlow({
         {
           bottom: last ? 0 : OVERLAP,
           backgroundColor: color,
-          boxShadow: `0 0 18px 2px ${color}, 0 0 36px 10px ${color}`,
+          boxShadow: `0 0 22px 3px ${color}, 0 0 40px 12px ${color}`,
         },
         pulse,
       ]}
