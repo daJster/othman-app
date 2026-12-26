@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { StyleSheet } from 'react-native';
 import { act, render, screen } from '@testing-library/react-native';
 import type { QuranEdition } from '@/core/types';
 import { EditionPickerSheet } from '../components/edition-picker-sheet';
@@ -57,8 +58,10 @@ describe('EditionPickerSheet selected glow', () => {
       />,
     );
 
-    expect(screen.getByTestId('edition-glow:1', HIDDEN)).toBeTruthy();
+    const glow = screen.getByTestId('edition-glow:1', HIDDEN);
+    expect(glow).toBeTruthy();
     expect(screen.queryByTestId('edition-glow:2', HIDDEN)).toBeNull();
+    expect(StyleSheet.flatten(glow.props.style).boxShadow).toContain('-20px');
     expect(
       screen.getByTestId('edition-row:1').props.accessibilityState,
     ).toMatchObject({ selected: true });

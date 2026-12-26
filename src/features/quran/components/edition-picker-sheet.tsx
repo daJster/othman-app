@@ -86,7 +86,8 @@ const CARD_SHADOW = {
 const GLOW_MIN_OPACITY = 0.45;
 const GLOW_MAX_OPACITY = 1;
 const GLOW_STATIC_OPACITY = 0.78;
-const GLOW_DURATION = 1600;
+const GLOW_DURATION = 1800;
+const GLOW_TRAVEL = 6;
 /** Fallback when CSS variables are not mounted yet (e.g. tests). */
 const GLOW_FALLBACK_COLOR = '#c9a45c';
 
@@ -256,10 +257,11 @@ function MushafRow({
  * The selected card's golden shadow.
  *
  * The glow layer sits behind the clipped Pressable, so the card covers its
- * body and only the halo spills out. Its geometry is static; only opacity
- * breathes, keeping the animation on the UI thread and identical on native and
- * web. The next row's higher zIndex hides the glow at the tuck line, while the
- * last row keeps its full bottom edge.
+ * body and only the halo spills out. The top shadow reaches higher than the
+ * side shadows, and the whole layer drifts up and down slightly while it
+ * breathes; only opacity and transform animate, keeping the motion on the UI
+ * thread and identical on native and web. The next row's higher zIndex hides
+ * the glow at the tuck line, while the last row keeps its full bottom edge.
  */
 function MushafGlow({
   editionKey,
@@ -271,20 +273,18 @@ function MushafGlow({
   const reducedMotion = useReducedMotion();
   const brass = useCSSVariable('--color-brass');
   const color = typeof brass === 'string' ? brass : GLOW_FALLBACK_COLOR;
-  const progress = useSharedValue(
-    reducedMotion ? GLOW_STATIC_OPACITY : GLOW_MIN_OPACITY,
-  );
+  const progress = useSharedValue(reducedMotion ? 0.5 : 0);
 
   useEffect(() => {
     if (reducedMotion) {
       cancelAnimation(progress);
-      progress.value = GLOW_STATIC_OPACITY;
+      progress.value = 0.5;
       return;
     }
 
-    progress.value = GLOW_MIN_OPACITY;
+    progress.value = 0;
     progress.value = withRepeat(
-      withTiming(GLOW_MAX_OPACITY, {
+      withTiming(1, {
         duration: GLOW_DURATION,
         easing: Easing.inOut(Easing.ease),
       }),
@@ -295,9 +295,21 @@ function MushafGlow({
     return () => cancelAnimation(progress);
   }, [progress, reducedMotion]);
 
-  const pulse = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? GLOW_STATIC_OPACITY : progress.value,
-  }));
+  const pulse = useAnimatedStyle(() => {
+    if (reducedMotion) {
+      return {
+        opacity: GLOW_STATIC_OPACITY,
+        transform: [{ translateY: 0 }],
+      };
+    }
+
+    return {
+      opacity:
+        GLOW_MIN_OPACITY +
+        progress.value * (GLOW_MAX_OPACITY - GLOW_MIN_OPACITY),
+      transform: [{ translateY: 1 - progress.value * GLOW_TRAVEL }],
+    };
+  });
 
   return (
     <Animated.View
@@ -310,8 +322,10 @@ function MushafGlow({
       style={[
         {
           bottom: last ? 0 : OVERLAP,
-          backgroundColor: color,
-          boxShadow: `0 0 22px 3px ${color}, 0 0 40px 12px ${color}`,
+          backgroundColor: 'transparent',
+          // The first shadow is the shorter side glow; the second is offset
+          // upward so the top halo is clearly taller than the sides.
+          boxShadow: `0 0 14px 2px ${color}, 0 -20px 18px 2px ${color}`,
         },
         pulse,
       ]}
