@@ -1,13 +1,23 @@
 import { ThemedBottomSheet } from '@/ui/themed-bottom-sheet';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform, StyleSheet, View } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
+import { useCSSVariable } from 'uniwind';
 import type { QuranEdition } from '@/core/types';
 import { quranPageImageUrl } from '@/core/domain/quran/page';
 import { useDirection } from '@/i18n';
 import { Icon } from '@/ui/icon';
 import { Image } from '@/ui/image';
+import { useReducedMotion } from '@/ui/motion';
 import { NativeSheetContent } from '@/ui/native-sheet-content';
 import { Pressable } from '@/ui/pressable';
 import { SheetHeader } from '@/ui/sheet-header';
@@ -42,6 +52,11 @@ import { formatReaderNumber } from '../format';
  * Choosing a row only *requests* the edition. The reader fetches that edition's
  * geometry first and attaches it atomically; rendering the new name here before
  * its boxes exist would label the old scan with the new edition.
+ *
+ * The selected row is marked by an animated golden shadow rather than a brass
+ * border. The glow sits behind the clipped card so it can spill outside the
+ * card's rounded corners; its opacity breathes on the UI thread while the
+ * shadow geometry stays fixed. Reduced motion holds a steady golden glow.
  */
 export type EditionPickerSheetProps = {
   isPresented: boolean;
@@ -67,6 +82,13 @@ const CARD_SHADOW = {
     web: { boxShadow: '0 8px 12px rgba(0,0,0,0.42)' },
   }),
 } as const;
+
+const GLOW_MIN_OPACITY = 0.45;
+const GLOW_MAX_OPACITY = 1;
+const GLOW_STATIC_OPACITY = 0.78;
+const GLOW_DURATION = 1600;
+/** Fallback when CSS variables are not mounted yet (e.g. tests). */
+const GLOW_FALLBACK_COLOR = '#c9a45c';
 
 export function EditionPickerSheet({
   isPresented,
@@ -102,6 +124,7 @@ export function EditionPickerSheet({
                 key={edition.key}
                 edition={edition}
                 index={index}
+                last={index === rows.length - 1}
                 selected={edition.key === currentKey}
                 onSelect={onSelect}
               />
@@ -116,11 +139,18 @@ export function EditionPickerSheet({
 type MushafRowProps = {
   edition: QuranEdition;
   index: number;
+  last: boolean;
   selected: boolean;
   onSelect: (editionKey: string) => void;
 };
 
-function MushafRow({ edition, index, selected, onSelect }: MushafRowProps) {
+function MushafRow({
+  edition,
+  index,
+  last,
+  selected,
+  onSelect,
+}: MushafRowProps) {
   const { t } = useTranslation();
   const { language } = useDirection();
   const [failed, setFailed] = useState(false);
@@ -130,86 +160,149 @@ function MushafRow({ edition, index, selected, onSelect }: MushafRowProps) {
   });
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={`${edition.name} — ${edition.riwaya}, ${pages}`}
-      onPress={() => onSelect(edition.key)}
-      testID={`edition-row:${edition.key}`}
-      className="relative h-32 overflow-hidden rounded-t-panel"
+    <View
       style={[
-        CARD_SHADOW,
         // Later sheets sit above the earlier ones, so each card's bottom tucks
         // behind the next and the stack reads as one accordion.
         { zIndex: index + 1 },
         index > 0 ? { marginTop: -OVERLAP } : null,
       ]}
     >
-      {failed ? (
-        <View className="absolute inset-0 bg-canopy" />
-      ) : (
-        <Image
-          testID={`edition-preview:${edition.key}`}
-          source={{ uri: quranPageImageUrl(edition, edition.firstPage) }}
-          contentFit="cover"
-          // The opening edge is the one part of a page that names the print:
-          // the illuminated head, not a strip of mid-page text.
-          contentPosition="top"
-          cachePolicy="memory-disk"
-          transition={140}
-          accessible={false}
-          onError={() => setFailed(true)}
+      {selected ? <MushafGlow editionKey={edition.key} last={last} /> : null}
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        accessibilityLabel={`${edition.name} — ${edition.riwaya}, ${pages}`}
+        onPress={() => onSelect(edition.key)}
+        testID={`edition-row:${edition.key}`}
+        className="relative h-32 overflow-hidden rounded-t-panel"
+        style={CARD_SHADOW}
+      >
+        {failed ? (
+          <View className="absolute inset-0 bg-canopy" />
+        ) : (
+          <Image
+            testID={`edition-preview:${edition.key}`}
+            source={{ uri: quranPageImageUrl(edition, edition.firstPage) }}
+            contentFit="cover"
+            // The opening edge is the one part of a page that names the print:
+            // the illuminated head, not a strip of mid-page text.
+            contentPosition="top"
+            cachePolicy="memory-disk"
+            transition={140}
+            accessible={false}
+            onError={() => setFailed(true)}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
+
+        {/*
+         * The scrim is deliberately heavy and starts high: the name sits around
+         * the middle of the card, and a light paper scan behind white text is
+         * unreadable there at a gentle fade. It is a canopy wash, not a gradient
+         * decoration — the scan stays visible above it.
+         */}
+        {/*
+         * Bottom-weighted, as before: the darkness belongs to the edge that
+         * slides under the next sheet, which is what makes the stack read as
+         * depth. The last stop lands early and nearly opaque, so the tucked
+         * border disappears into it instead of reading as a line. The top-left
+         * label gets its own canopy plate instead.
+         */}
+        <LinearGradient
+          colors={[
+            'rgba(3,10,7,0.12)',
+            'rgba(3,10,7,0.55)',
+            'rgba(3,10,7,0.98)',
+          ]}
+          locations={[0, 0.42, 0.78]}
           style={StyleSheet.absoluteFill}
-        />
-      )}
-
-      {/*
-       * The scrim is deliberately heavy and starts high: the name sits around
-       * the middle of the card, and a light paper scan behind white text is
-       * unreadable there at a gentle fade. It is a canopy wash, not a gradient
-       * decoration — the scan stays visible above it.
-       */}
-      {/*
-       * Bottom-weighted, as before: the darkness belongs to the edge that
-       * slides under the next sheet, which is what makes the stack read as
-       * depth. The last stop lands early and nearly opaque, so the tucked
-       * border disappears into it instead of reading as a line. The top-left
-       * label gets its own canopy plate instead.
-       */}
-      <LinearGradient
-        colors={['rgba(3,10,7,0.12)', 'rgba(3,10,7,0.55)', 'rgba(3,10,7,0.98)']}
-        locations={[0, 0.42, 0.78]}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-
-      {/*
-       * The selection ring stops short of the tuck line. A border on the card
-       * itself would keep showing through the next card's rounded top corners;
-       * an overlay that ends where the next sheet starts cannot.
-       */}
-      {selected ? (
-        <View
           pointerEvents="none"
-          className="absolute top-0 right-0 left-0 rounded-t-panel border-t-2 border-r-2 border-l-2 border-brass"
-          style={{ bottom: OVERLAP + 2 }}
         />
-      ) : null}
 
-      {selected ? (
-        <View className="absolute top-3 right-3 rounded-full bg-parchment p-1">
-          <Icon name="check" size={12} tone="primary" />
+        {selected ? (
+          <View className="absolute top-3 right-3 rounded-full bg-parchment p-1">
+            <Icon name="check" size={12} tone="primary" />
+          </View>
+        ) : null}
+
+        <View className="absolute top-3 left-3 gap-0.5 rounded-chip bg-canopy/80 px-3 py-2">
+          <Text variant="label" numberOfLines={1} className="text-parchment">
+            {edition.name}
+          </Text>
+          <Text variant="caption" numberOfLines={1} className="text-parchment">
+            {edition.riwaya} · {pages}
+          </Text>
         </View>
-      ) : null}
+      </Pressable>
+    </View>
+  );
+}
 
-      <View className="absolute top-3 left-3 gap-0.5 rounded-chip bg-canopy/80 px-3 py-2">
-        <Text variant="label" numberOfLines={1} className="text-parchment">
-          {edition.name}
-        </Text>
-        <Text variant="caption" numberOfLines={1} className="text-parchment">
-          {edition.riwaya} · {pages}
-        </Text>
-      </View>
-    </Pressable>
+/**
+ * The selected card's golden shadow.
+ *
+ * The glow layer sits behind the clipped Pressable, so the card covers its
+ * body and only the halo spills out. Its geometry is static; only opacity
+ * breathes, keeping the animation on the UI thread and identical on native and
+ * web. The next row's higher zIndex hides the glow at the tuck line, while the
+ * last row keeps its full bottom edge.
+ */
+function MushafGlow({
+  editionKey,
+  last,
+}: {
+  editionKey: string;
+  last: boolean;
+}) {
+  const reducedMotion = useReducedMotion();
+  const brass = useCSSVariable('--color-brass');
+  const color = typeof brass === 'string' ? brass : GLOW_FALLBACK_COLOR;
+  const progress = useSharedValue(
+    reducedMotion ? GLOW_STATIC_OPACITY : GLOW_MIN_OPACITY,
+  );
+
+  useEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(progress);
+      progress.value = GLOW_STATIC_OPACITY;
+      return;
+    }
+
+    progress.value = GLOW_MIN_OPACITY;
+    progress.value = withRepeat(
+      withTiming(GLOW_MAX_OPACITY, {
+        duration: GLOW_DURATION,
+        easing: Easing.inOut(Easing.ease),
+      }),
+      -1,
+      true,
+    );
+
+    return () => cancelAnimation(progress);
+  }, [progress, reducedMotion]);
+
+  const pulse = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? GLOW_STATIC_OPACITY : progress.value,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      testID={`edition-glow:${editionKey}`}
+      className="absolute top-0 right-0 left-0 rounded-t-panel"
+      style={[
+        {
+          bottom: last ? 0 : OVERLAP,
+          backgroundColor: color,
+          boxShadow: `0 0 18px 2px ${color}, 0 0 36px 10px ${color}`,
+        },
+        pulse,
+      ]}
+    />
   );
 }
